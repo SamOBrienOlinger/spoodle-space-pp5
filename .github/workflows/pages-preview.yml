@@ -36,7 +36,7 @@ jobs:
 
       - name: Build preview
         env:
-          PUBLIC_URL: /spoodle-space-pp5
+          PUBLIC_URL: /
           REACT_APP_PAGES_PREVIEW: "true"
           CI: "true"
         run: |
