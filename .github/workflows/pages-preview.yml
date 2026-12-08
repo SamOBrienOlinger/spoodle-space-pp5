@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,12 +14,11 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages-preview
+  group: pages-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout the triggering main commit
@@ -34,9 +35,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Configure GitHub Pages
+        if: github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v5
+
       - name: Build preview
         env:
-          PUBLIC_URL: /
+          PUBLIC_URL: ${{ steps.pages.outputs.base_path || '/' }}
           REACT_APP_PAGES_PREVIEW: "true"
           CI: "true"
         run: |
@@ -48,15 +54,19 @@ jobs:
           cp build/index.html build/404.html
           printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > build/preview-version.json
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+      - name: Verify published asset and route references
+        env:
+          PUBLIC_URL: ${{ steps.pages.outputs.base_path || '/' }}
+        run: node scripts/verify-pages-preview.cjs
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./build
 
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

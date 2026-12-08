@@ -129,3 +129,7 @@ No repository-level licence file is present in this snapshot. This README does n
 Repository maintained in [Sam O’Brien-Olinger’s GitHub account](https://github.com/SamOBrienOlinger). For a problem or suggested improvement, [open an issue](https://github.com/SamOBrienOlinger/spoodle-space-pp5/issues) with the affected page or command, steps to reproduce, and expected behaviour.
 
 [Back to top](#spoodlespace--frontend)
+
+### Custom-domain preview
+
+The intended canonical UI-preview address is `https://spoodlespace.socialfabricsoftware.com/`. The Pages workflow derives the deployment prefix from GitHub Pages metadata, so the existing project path remains usable before the switch. Pull requests build and validate the root-path preview without deploying. The static preview remains API-disabled; a custom domain does not turn it into the full application.
