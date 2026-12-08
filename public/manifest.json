@@ -1,18 +1,15 @@
 {
-  "short_name": "React App",
-  "name": "Create React App Sample",
+  "short_name": "SpoodleSpace",
+  "name": "SpoodleSpace",
   "icons": [
     {
-      "src": "/workspace/spoodle-space-pp5/public/favicon.ico",
+      "src": "favicon.ico",
       "sizes": "64x64 32x32 24x24 16x16",
       "type": "image/x-icon"
-    },
-    {
-      "src": "logo2-spoodlespace.png",
-      "type": "image/png",
-      "sizes": "192x192"
     }
   ],
   "theme_color": "#592482",
-  "background_color": "#f7f2fa"
+  "background_color": "#f7f2fa",
+  "start_url": "./",
+  "scope": "./"
 }
