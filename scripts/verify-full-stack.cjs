@@ -49,17 +49,24 @@ async function login(client, username) {
 }
 
 async function verify(engineName, browserType) {
+  let stage = "synthetic account registration";
+  console.log(engineName + ": " + stage);
   const ownerName = "E2E " + runId + " " + engineName + " owner";
   const memberName = "E2E " + runId + " " + engineName + " member";
   await register(ownerName);
   await register(memberName);
+  stage = "browser initialization";
   const browser = await browserType.launch({ headless: true });
   const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 } });
   const member = await request.newContext({ baseURL: origin });
   const guest = await request.newContext({ baseURL: origin });
+  let page;
   try {
+    stage = "anonymous access and invalid credentials";
+    await expectStatus(await guest.post("/api/dj-rest-auth/login/", { data: {username:ownerName,password:"invalid-fixture-password"} }), [400,401], "Invalid password rejected");
+    await expectStatus(await guest.post("/api/dj-rest-auth/token/refresh/", {headers:{Cookie:"my-refresh-token=invalid-fixture-token"},data:{}}), [400,401,403], "Invalid refresh rejected");
     await expectStatus(await guest.post("/api/posts/", { data: { title: "Anonymous must fail" } }), [401, 403], "Guest write blocked");
-    const page = await context.newPage();
+    page = await context.newPage();
     const browserErrors = [];
     const directApiRequests = [];
     page.on("pageerror", error => browserErrors.push(error.message));
@@ -75,6 +82,7 @@ async function verify(engineName, browserType) {
     // synthetic image reads from the isolated media directory, not API calls,
     // third-party network access or writes to the media server.
     await page.route("**/*", route => new URL(route.request().url()).origin === origin || isIsolatedMedia(route.request()) ? route.continue() : route.abort());
+    stage = "privacy choice and sign-in";
     await page.goto("/signin");
     // Make the same explicit privacy-preserving choice as a first-time user.
     // Do not seed consent, force clicks, hide the banner with CSS or weaken
@@ -97,6 +105,7 @@ async function verify(engineName, browserType) {
     assert(cookies.some(c => c.name === "my-app-auth" && c.httpOnly));
     assert(cookies.some(c => c.name === "my-refresh-token" && c.httpOnly));
     assert(!await page.evaluate(() => document.cookie.includes("my-app-auth=")));
+    stage = "authenticated ownership and engagement";
     const second = await login(member, memberName);
     const title = "Isolated text post " + engineName + " " + runId;
     const post = await json(await context.request.post("/api/posts/", { data: { title, content: "Test content" } }), [201], "Text post");
@@ -116,6 +125,7 @@ async function verify(engineName, browserType) {
     await page.getByText(title, { exact: true }).first().waitFor({ timeout: 30000 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 4));
 
+    stage = "dog records and media";
     const profile = await json(await context.request.get("/api/profiles/" + owner.profile_id + "/"), [200], "Profile");
     for (const [endpoint, id, fields] of [
       ["dogprofiles", profile.dog_profile, { dog_name: "Isolated dog", dog_age: "3" }],
@@ -152,6 +162,7 @@ async function verify(engineName, browserType) {
     await uploadedImage.first().evaluate(img => img.decode());
     assert(await uploadedImage.first().evaluate(img => img.complete && img.naturalWidth > 0));
 
+    stage = "pagination and refresh/logout";
     // Enough synthetic posts to exercise real server pagination.
     for (let i = 0; i < 10; i++) {
       await expectStatus(await context.request.post("/api/posts/", { data: { title: title + " page " + i } }), [201], "Pagination fixture");
@@ -171,6 +182,12 @@ async function verify(engineName, browserType) {
     assert.deepEqual(browserErrors, [], "Unhandled browser errors");
     assert.deepEqual(directApiRequests, [], "Browser bypassed first-party proxy");
     console.log(engineName + ": real browser login, authenticated API, owner checks, text/photo posts, likes/comments/follows, dog records, pagination, refresh/logout passed");
+  } catch (error) {
+    const message = String(error.stack || error.message).split(password).join("[synthetic password omitted]");
+    console.error(engineName + " failed at " + stage + ": " + message);
+    await fs.writeFile("verification-artifacts/" + engineName + "-failure.json", JSON.stringify({engine:engineName,stage,message}));
+    if (page) await page.screenshot({path:"verification-artifacts/" + engineName + "-failure.png",mask:[page.locator("input[type=password]")]}).catch(() => {});
+    throw error;
   } finally {
     await guest.dispose();
     await member.dispose();
@@ -180,7 +197,9 @@ async function verify(engineName, browserType) {
 }
 
 (async () => {
+  const failed = [];
   for (const [name, engine] of [["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]) {
-    await verify(name, engine);
+    try { await verify(name, engine); } catch (error) { failed.push(name); console.error(name + ": " + String(error.message).split(password).join("[omitted]")); }
   }
+  assert.deepEqual(failed, [], "Failed browser engines");
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

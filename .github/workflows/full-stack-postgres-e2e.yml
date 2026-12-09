@@ -5,10 +5,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   full-stack:
+    name: Isolated stack (${{ matrix.stack }})
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [locked, modernized]
     services:
       postgres:
         image: postgres:15
@@ -28,7 +34,7 @@ jobs:
       SPOODLE_E2E: '1'
       SECRET_KEY: ci-only-isolated-browser-tests
       CLOUDINARY_URL: cloudinary://ci-key:ci-secret@ci-cloud
-      DJANGO_SETTINGS_MODULE: spoodle_space.e2e_settings
+      DJANGO_SETTINGS_MODULE: ${{ matrix.stack == 'modernized' && 'spoodle_space.modernization_e2e_settings' || 'spoodle_space.e2e_settings' }}
       NODE_PATH: /tmp/spoodle-browser/node_modules
     steps:
       - uses: actions/checkout@v4
@@ -37,28 +43,54 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
-          ref: 7f7ef1d031078b4926b41bebd856256dd60c67ae
+          ref: fc3fe022d08c1e38edd7a65556d7099b43b86724
           path: backend
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: ${{ matrix.stack == 'modernized' && '3.12' || '3.10' }}
       - name: Install current locked backend
+        if: matrix.stack == 'locked'
         working-directory: backend
         run: |
           python -m pip install "setuptools<81"
           python -m pip install -r requirements.txt
           python manage.py migrate --noinput
+      - name: Install modernized backend and apply migrations only to disposable PostgreSQL
+        if: matrix.stack == 'modernized'
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements-modernization.in
+          python -m pip check
+          python -m pip freeze > ../requirements-modernization.lock
+          python manage.py migrate --noinput
       - name: Run companion backend's locked-dependency validation and readiness tests
+        if: matrix.stack == 'locked'
         working-directory: backend
         run: |
           python manage.py test --settings=spoodle_space.test_settings --noinput --verbosity 2
           python manage.py makemigrations --check --dry-run --settings=spoodle_space.test_settings
+      - name: Validate modernized backend and migrations
+        if: matrix.stack == 'modernized'
+        working-directory: backend
+        run: |
+          python manage.py check --settings=spoodle_space.modernization_test_settings
+          python manage.py test --settings=spoodle_space.modernization_test_settings --noinput --verbosity 2
+          python manage.py makemigrations --check --dry-run --settings=spoodle_space.modernization_test_settings
       - uses: actions/setup-node@v4
         with:
-          node-version: '16.20.0'
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+          node-version: ${{ matrix.stack == 'modernized' && '24.22.3' || '16.20.0' }}
+      - if: matrix.stack == 'locked'
+        run: npm ci --no-audit --no-fund
+      - if: matrix.stack == 'modernized'
+        uses: ./.github/actions/install-frontend-candidate
+      - name: Record exact source commits
+        run: |
+          mkdir -p verification-artifacts
+          git rev-parse HEAD > verification-artifacts/frontend-checkout.txt
+          git -C backend rev-parse HEAD > verification-artifacts/backend-checkout.txt
+          if test -f requirements-modernization.lock; then cp requirements-modernization.lock verification-artifacts/; fi
+          sha256sum package-lock.json > verification-artifacts/frontend-lock.sha256
       - name: Build full app at domain root
         env:
           CI: 'true'
@@ -68,7 +100,7 @@ jobs:
         run: npm run build
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.x'
+          node-version: '24.22.3'
       - name: Install browser engines
         run: |
           npm install --prefix /tmp/spoodle-browser --no-package-lock playwright@1.51.1
@@ -80,20 +112,13 @@ jobs:
         run: |
           mkdir -p verification-artifacts
           python -c "from PIL import Image; Image.new('RGB',(16,16),'purple').save('verification-artifacts/e2e-fixture.png')"
-          (cd backend && python manage.py runserver 127.0.0.1:8000 --noreload) > verification-artifacts/backend.log 2>&1 &
-          BACKEND_PID=$!
-          node server.js > verification-artifacts/frontend.log 2>&1 &
-          FRONTEND_PID=$!
-          trap 'kill "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null || true' EXIT
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:4173/api/posts/ > /dev/null; then break; fi
-            sleep 1
-          done
-          curl --fail --silent http://127.0.0.1:4173/api/posts/ > /dev/null
-          node scripts/verify-full-stack.cjs
+          node scripts/run-isolated-stack.cjs
+      - name: Direct backend authentication security gate
+        working-directory: backend
+        run: python manage.py test spoodle_space.security_release_checks --settings=${{ matrix.stack == 'modernized' && 'spoodle_space.modernization_test_settings' || 'spoodle_space.test_settings' }} --noinput --verbosity 2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: isolated-full-stack-verification
+          name: isolated-full-stack-verification-${{ matrix.stack }}
           path: verification-artifacts
           if-no-files-found: warn

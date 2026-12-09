@@ -1,0 +1,28 @@
+name: Install reviewed frontend candidate
+description: Reproduce the successful isolated candidate from a SHA256-verified lock snapshot; never resolve new versions.
+runs:
+  using: composite
+  steps:
+    - name: Download reviewed candidate snapshot (no production access)
+      uses: actions/download-artifact@v4
+      with:
+        name: candidate-dependency-resolution
+        run-id: 48310071560
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/spoodle-candidate
+    - name: Verify snapshot and install without re-resolution
+      shell: bash
+      run: |
+        (cd "$RUNNER_TEMP/spoodle-candidate" && sha256sum --check <<'SUMS'
+        536cd90e2eb37308ebc9338529d4d3583f0631734afb3cdddefd8b31fb917e96  package.json
+        e2188d9ffe3a52f54ebabb7556bb68d45451a1d89fe8b4e3afa1ea2d6f968811  package-lock.json
+        SUMS
+        )
+        cp "$RUNNER_TEMP/spoodle-candidate/package.json" "$RUNNER_TEMP/spoodle-candidate/package-lock.json" .
+        printf '24\n' > .nvmrc
+        test "$(node --version)" = v24.22.3
+        test "$(npm --version)" = 11.19.1
+        node scripts/verify-candidate-lock.cjs
+        npm ci --no-audit --no-fund
+        npm ls @babel/core
+        node scripts/prepare-candidate-bootstrap.cjs
