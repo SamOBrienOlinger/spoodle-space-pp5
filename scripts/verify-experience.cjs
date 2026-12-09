@@ -12,6 +12,7 @@ const pageOf=results=>({count:results.length,next:null,previous:null,results});
 async function fixtures(page,state={}) {
   await page.route('**/api/**', async route=>{
     const req=route.request();const url=new URL(req.url());const path=url.pathname;
+    if(path.endsWith('/csrf/'))return json(route,{csrfToken:'synthetic-fixture-csrf-token'});
     if(path.endsWith('/user/'))return json(route,{pk:1,username:'sam',profile_id:1,profile_image:photo});
     if(path.includes('/token/refresh/'))return json(route,{});
     if(path.includes('/followers/'))return json(route,{id:501});

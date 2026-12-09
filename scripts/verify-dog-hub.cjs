@@ -14,6 +14,7 @@ const report = { commit: process.env.SOURCE_SHA, scope: 'Built React app in Chro
 async function fixtures(page, state) {
   await page.route('**/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.replace(/^\/api/, '');
+    if (path === '/csrf/') return json(route, { csrfToken: 'synthetic-fixture-csrf-token' });
     if (path === '/dj-rest-auth/user/') return json(route, state.guest ? { detail: 'Sign in' } : user, state.guest ? 401 : 200);
     if (path === '/dj-rest-auth/token/refresh/') return json(route, { detail: 'Sign in' }, 401);
     if (path === '/profiles/50/') return json(route, state.profileError ? { detail: 'Unavailable' } : { ...profile, dog_profile: state.deletedDog ? null : 20 }, state.profileError ? 503 : 200);

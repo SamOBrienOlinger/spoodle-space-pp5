@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
-          ref: 4bc72690c4b7fd65abde77f8ee05ac804bbed728
+          ref: c804a726574f9c3914dc65599d9ad10a4d50d418
           path: backend
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -114,6 +114,7 @@ jobs:
           python -c "from PIL import Image; Image.new('RGB',(16,16),'purple').save('verification-artifacts/e2e-fixture.png')"
           node scripts/run-isolated-stack.cjs
       - name: Direct backend authentication security gate
+        if: always() && !cancelled()
         working-directory: backend
         run: python manage.py test spoodle_space.security_release_checks --settings=${{ matrix.stack == 'modernized' && 'spoodle_space.modernization_test_settings' || 'spoodle_space.test_settings' }} --noinput --verbosity 2
       - uses: actions/upload-artifact@v4

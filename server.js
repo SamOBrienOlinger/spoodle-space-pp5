@@ -58,25 +58,29 @@ function createServer({
   const buildRoot = path.resolve(buildDirectory);
 
   function proxyApiRequest(request, response, requestUrl) {
-    // All supported browsers send an Origin or fetch metadata on cross-site writes.
-    // Preserve first-party requests and CLI clients. This supplements, not replaces,
-    // the backend's cookie and CSRF controls.
-    if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
-      const origin = request.headers.origin;
-      let sameHost = true;
-      if (origin) {
-        try {
-          const parsed = new URL(origin);
-          const isLoopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
-          sameHost = parsed.host === request.headers.host &&
-            (parsed.protocol === "https:" || (isLoopback && parsed.protocol === "http:"));
-        } catch { sameHost = false; }
-      }
-      if (!sameHost || request.headers["sec-fetch-site"] === "cross-site") {
-        request.resume();
-        sendError(response, 403, "Cross-site API writes are not permitted.");
-        return;
-      }
+    const unsafe = !["GET", "HEAD", "OPTIONS", "TRACE"].includes(request.method);
+    const origin = request.headers.origin;
+    const referer = request.headers.referer;
+    function sameFrontend(value, originHeader) {
+      try {
+        if (typeof value !== "string" || /\s|\\/.test(value)) return false;
+        const parsed = new URL(value);
+        const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+        if (parsed.username || parsed.password || parsed.hash ||
+            (parsed.protocol !== "https:" && !(loopback && parsed.protocol === "http:")) ||
+            (originHeader && value !== parsed.origin)) return false;
+        const expected = new URL(parsed.protocol + "//" + request.headers.host);
+        return parsed.origin === expected.origin && expected.pathname === "/" &&
+          !expected.username && !expected.password && !expected.search && !expected.hash;
+      } catch { return false; }
+    }
+    const fetchSite = String(request.headers["sec-fetch-site"] || "").toLowerCase();
+    if (unsafe && ((origin !== undefined && !sameFrontend(origin, true)) ||
+        (referer !== undefined && !sameFrontend(referer, false)) ||
+        ["cross-site", "same-site"].includes(fetchSite))) {
+      request.resume();
+      sendError(response, 403, "Cross-site API writes are not permitted.");
+      return;
     }
 
     const targetPath = (requestUrl.pathname.slice(4) || "/") + requestUrl.search;
@@ -87,6 +91,13 @@ function createServer({
     delete headers["x-forwarded-proto"];
     delete headers["x-forwarded-port"];
     delete headers["x-forwarded-for"];
+    // Translate only validated browser origin evidence to Django's upstream origin.
+    // Never invent Origin/Referer for a request without either header; Django
+    // independently requires a valid CSRF cookie/token for every REST write.
+    if (unsafe && (origin !== undefined || referer !== undefined)) {
+      headers.origin = target.origin;
+      headers.referer = target.origin + "/";
+    }
     const transport = target.protocol === "https:" ? https : http;
     const upstream = transport.request({
       protocol: target.protocol,

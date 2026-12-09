@@ -1,5 +1,6 @@
 import axios from "axios";
 import { isPagesPreview } from "../config/deployment";
+import { createCsrfInterceptor } from "./csrf";
 
 // Heroku runs server.js, which proxies /api/ to Django using first-party cookies.
 const baseURL = "/api/";
@@ -17,4 +18,10 @@ if (isPagesPreview) {
       return Promise.reject(error);
     });
   });
+} else {
+  // Dedicated client avoids recursive interceptors and obtains the current token
+  // even when an access cookie has expired or Django has rotated the CSRF cookie.
+  const csrfClient = axios.create({ baseURL, withCredentials: true });
+  const protectWrite = createCsrfInterceptor(() => csrfClient.get("/csrf/", { timeout: 20000 }));
+  [axios, axiosReq, axiosRes].forEach(client => client.interceptors.request.use(protectWrite));
 }

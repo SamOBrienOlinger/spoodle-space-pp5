@@ -23,7 +23,7 @@ test("first-party proxy forwards API queries, request bodies and cookies, reject
       "Content-Type": "application/json",
       "Set-Cookie": ["my-app-auth=fixture; Domain=backend.test; Path=/; HttpOnly; Secure; SameSite=Lax"],
     });
-    res.end(JSON.stringify({ path: req.url, body: Buffer.concat(body).toString(), cookie: req.headers.cookie || null }));
+    res.end(JSON.stringify({ path: req.url, body: Buffer.concat(body).toString(), cookie: req.headers.cookie || null, ...(req.method === "POST" ? {origin:req.headers.origin,referer:req.headers.referer,csrf:req.headers["x-csrftoken"]} : {}) }));
   });
   const port = await listen(backend);
   const frontend = createServer({ buildDirectory: root, apiTarget: "http://127.0.0.1:" + port, proxyTimeout: 2000 });
@@ -38,14 +38,26 @@ test("first-party proxy forwards API queries, request bodies and cookies, reject
     response = await fetch(origin + "/api?check=1");
     assert.equal((await response.json()).path, "/?check=1");
     response = await fetch(origin + "/api/dj-rest-auth/login/", {
-      method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: '{"username":"isolated"}',
+      method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "X-CSRFToken": "synthetic-token" }, body: '{"username":"isolated"}',
     });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).body, '{"username":"isolated"}');
+    const forwarded = await response.json();
+    assert.equal(forwarded.body, '{"username":"isolated"}');
+    assert.equal(forwarded.origin, "http://127.0.0.1:" + port);
+    assert.equal(forwarded.referer, forwarded.origin + "/");
+    assert.equal(forwarded.csrf, "synthetic-token");
     const before = calls;
     response = await fetch(origin + "/api/posts/", { method: "POST", headers: { Origin: "https://unrelated.example" }, body: "{}" });
     assert.equal(response.status, 403);
     assert.equal(calls, before);
+    for (const headers of [{Origin:"null"}, {Origin:origin,Referer:"https://unrelated.example/"}, {"Sec-Fetch-Site":"same-site"}, {"Sec-Fetch-Site":"cross-site"}]) {
+      response = await fetch(origin + "/api/posts/", {method:"POST",headers,body:"{}"});
+      assert.equal(response.status,403);
+      assert.equal(calls,before);
+    }
+    response = await fetch(origin + "/api/posts/", {method:"POST",headers:{Referer:origin+"/feed", "X-CSRFToken":"synthetic-token"},body:"{}"});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).origin,"http://127.0.0.1:" + port);
     response = await fetch(origin + "/signin");
     assert.equal(response.status, 200);
     assert.match(await response.text(), /live build fixture/);

@@ -41,7 +41,7 @@ No force-upgrade is authorized. Prioritize:
 ## Release verification
 
 The isolated workflow runs both existing locked and modernized stacks, with
-backend pinned to 4bc72690c4b7fd65abde77f8ee05ac804bbed728. It records the actual checkout SHAs and lock
+backend pinned to c804a726574f9c3914dc65599d9ad10a4d50d418. It records the actual checkout SHAs and lock
 hashes, separates Django/proxy readiness and browser stages, captures synthetic
 failure diagnostics, tests invalid password/refresh and checks direct-backend
 hostile-origin writes separately. A security gate failure must be investigated,
@@ -51,3 +51,18 @@ The static preview stays separate; its deploy job only runs on main outside PRs.
 Production verification remains a separate approval: backups, PostgreSQL and
 Cloudinary connectivity, TLS, authentication/CSRF, Heroku stack and release
 review. No production service is touched in CI.
+
+## CSRF authentication correction
+
+Both stacks previously accepted a hostile-origin direct request carrying a
+valid JWT cookie (201). The companion API now enforces Django CSRF validation
+on unsafe REST requests and rejects non-same-origin browser evidence.
+The proxy validates incoming Origin/Referer and Fetch Metadata before
+translating validated evidence to the API's own origin. Axios obtains a
+CSRF token from the same-origin /api/csrf/ endpoint before unsafe methods;
+no token is persisted or attached to an external URL. The preview interceptor
+still rejects all API requests, including bootstrap. Test-only fixture routes
+supply synthetic tokens; the actual integrated suite uses Django cookies and
+tokens, with real browser login, creation, refresh, and both privacy choices.
+The frontend and backend changes must be released together after separate
+HTTPS staging verification, not independently. No production data changes.

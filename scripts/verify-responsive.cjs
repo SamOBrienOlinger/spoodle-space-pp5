@@ -43,7 +43,8 @@ async function runScenario(browser, scenario) {
     const pathname = url.pathname.replace(/^\/api/, '').replace(/\/$/, '');
     let body = list([]);
     let status = 200;
-    if (pathname === '/dj-rest-auth/user') {
+    if (pathname === '/csrf') body = { csrfToken: 'synthetic-fixture-csrf-token' };
+    else if (pathname === '/dj-rest-auth/user') {
       status = signedIn ? 200 : 401;
       body = signedIn ? user : { detail: 'No active test session' };
     } else if (pathname === '/dj-rest-auth/token/refresh') {
