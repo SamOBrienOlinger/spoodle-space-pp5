@@ -1,0 +1,94 @@
+name: Real frontend proxy and PostgreSQL browser integration
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full-stack:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: spoodle_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/spoodle_test
+      SPOODLE_E2E: '1'
+      SECRET_KEY: ci-only-isolated-browser-tests
+      CLOUDINARY_URL: cloudinary://ci-key:ci-secret@ci-cloud
+      DJANGO_SETTINGS_MODULE: spoodle_space.e2e_settings
+      NODE_PATH: /tmp/spoodle-browser/node_modules
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SamOBrienOlinger/drf-spoodle-space
+          ref: 47aa577afbbd263b35941dc0a4eec2b315a057d2
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install current locked backend
+        working-directory: backend
+        run: |
+          python -m pip install "setuptools<81"
+          python -m pip install -r requirements.txt
+          python manage.py migrate --noinput
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '16.20.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build full app at domain root
+        env:
+          CI: 'true'
+          PUBLIC_URL: '/'
+          REACT_APP_PAGES_PREVIEW: 'false'
+          REACT_APP_API_ORIGIN: 'http://127.0.0.1:8000'
+        run: npm run build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - name: Install browser engines
+        run: |
+          npm install --prefix /tmp/spoodle-browser --no-package-lock playwright@1.51.1
+          /tmp/spoodle-browser/node_modules/.bin/playwright install --with-deps chromium firefox webkit
+      - name: Exercise actual stack with isolated PostgreSQL and media
+        env:
+          PORT: '4173'
+          API_TARGET: 'http://127.0.0.1:8000'
+        run: |
+          mkdir -p verification-artifacts
+          python -c "from PIL import Image; Image.new('RGB',(16,16),'purple').save('verification-artifacts/e2e-fixture.png')"
+          (cd backend && python manage.py runserver 127.0.0.1:8000 --noreload) > verification-artifacts/backend.log 2>&1 &
+          BACKEND_PID=$!
+          node server.js > verification-artifacts/frontend.log 2>&1 &
+          FRONTEND_PID=$!
+          trap 'kill "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4173/api/posts/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/api/posts/ > /dev/null
+          node scripts/verify-full-stack.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-full-stack-verification
+          path: verification-artifacts
+          if-no-files-found: warn

@@ -1,0 +1,140 @@
+// Real browser + actual Node proxy + Django + isolated PostgreSQL.
+// No API route fixtures or live production accounts. Images use local test storage.
+const { chromium, firefox, webkit, request } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const origin = "http://127.0.0.1:4173";
+const backendOrigin = "http://127.0.0.1:8000";
+const password = "Isolated-Spoodle-Tests-Only-27!";
+const runId = process.env.GITHUB_RUN_ID || "local";
+
+async function expectStatus(response, expected, description) {
+  assert(expected.includes(response.status()), description + ": HTTP " + response.status());
+  return response;
+}
+async function json(response, expected, description) {
+  await expectStatus(response, expected, description);
+  assert.match(response.headers()["content-type"] || "", /application\/json/);
+  return response.json();
+}
+async function register(username) {
+  const client = await request.newContext({ baseURL: origin });
+  try {
+    await expectStatus(await client.post("/api/dj-rest-auth/registration/", {
+      data: { username, password1: password, password2: password }
+    }), [201], "Register isolated account");
+  } finally { await client.dispose(); }
+}
+async function login(client, username) {
+  await expectStatus(await client.post("/api/dj-rest-auth/login/", { data: { username, password } }), [200], "Login");
+  const user = await json(await client.get("/api/dj-rest-auth/user/"), [200], "Current user");
+  assert.equal(user.username, username);
+  return user;
+}
+
+async function verify(engineName, browserType) {
+  const ownerName = "E2E " + runId + " " + engineName + " owner";
+  const memberName = "E2E " + runId + " " + engineName + " member";
+  await register(ownerName);
+  await register(memberName);
+  const browser = await browserType.launch({ headless: true });
+  const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 } });
+  const member = await request.newContext({ baseURL: origin });
+  const guest = await request.newContext({ baseURL: origin });
+  try {
+    await expectStatus(await guest.post("/api/posts/", { data: { title: "Anonymous must fail" } }), [401, 403], "Guest write blocked");
+    const page = await context.newPage();
+    const browserErrors = [];
+    const directApiRequests = [];
+    page.on("pageerror", error => browserErrors.push(error.message));
+    page.on("request", req => {
+      if (req.url().startsWith(backendOrigin) && !new URL(req.url()).pathname.startsWith("/media/")) directApiRequests.push(req.url());
+    });
+    // Only the real local frontend and its proxy may receive browser traffic.
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await page.goto("/signin");
+    await page.getByLabel("Username").fill(ownerName);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: /^Sign in$/i }).click();
+    await page.waitForURL(/\/feed(?:$|[?#])/);
+    assert.equal(await page.getByText("Design preview.", { exact: true }).count(), 0);
+    const owner = await json(await context.request.get("/api/dj-rest-auth/user/"), [200], "Browser cookie session");
+    assert.equal(owner.username, ownerName);
+    const cookies = await context.cookies();
+    assert(cookies.some(c => c.name === "my-app-auth" && c.httpOnly));
+    assert(cookies.some(c => c.name === "my-refresh-token" && c.httpOnly));
+    assert(!await page.evaluate(() => document.cookie.includes("my-app-auth=")));
+    const second = await login(member, memberName);
+    const title = "Isolated text post " + engineName + " " + runId;
+    const post = await json(await context.request.post("/api/posts/", { data: { title, content: "Test content" } }), [201], "Text post");
+    assert.equal(post.owner, ownerName);
+    const detailUrl = "/api/posts/" + post.id + "/";
+    await expectStatus(await member.patch(detailUrl, { data: { title: "Unauthorised edit" } }), [403], "Owner-only post update");
+    await expectStatus(await member.delete(detailUrl), [403], "Owner-only post deletion");
+    await expectStatus(await context.request.patch(detailUrl, { headers: { Origin: "https://unrelated.example" }, data: { title: "Cross-site edit" } }), [403], "Cross-origin write blocked");
+    const like = await json(await member.post("/api/likes/", { data: { post: post.id } }), [201], "Like");
+    const comment = await json(await member.post("/api/comments/", { data: { post: post.id, content: "Synthetic comment" } }), [201], "Comment");
+    const follow = await json(await member.post("/api/followers/", { data: { followed: owner.pk } }), [201], "Follow");
+    assert(like.id && comment.id && follow.id && second.pk !== owner.pk);
+    const reloaded = await json(await context.request.get(detailUrl), [200], "Persisted engagement");
+    assert.equal(reloaded.likes_count, 1);
+    assert.equal(reloaded.comments_count, 1);
+    await page.goto("/posts/" + post.id);
+    await page.getByText(title, { exact: true }).first().waitFor({ timeout: 30000 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 4));
+
+    const profile = await json(await context.request.get("/api/profiles/" + owner.profile_id + "/"), [200], "Profile");
+    for (const [endpoint, id, fields] of [
+      ["dogprofiles", profile.dog_profile, { dog_name: "Isolated dog", dog_age: "3" }],
+      ["doghealth", profile.dog_health, { vet_name: "Synthetic vet", allergies: "None recorded" }],
+      ["dogdanger", profile.dog_danger, { dangerously_cute: "Very" }],
+    ]) {
+      const record = id
+        ? await json(await context.request.patch("/api/" + endpoint + "/" + id + "/", { data: fields }), [200], endpoint + " edit")
+        : await json(await context.request.post("/api/" + endpoint + "/", { data: fields }), [201], endpoint + " create");
+      assert(record.id);
+      await expectStatus(await member.patch("/api/" + endpoint + "/" + record.id + "/", { data: fields }), [403], endpoint + " ownership");
+      await expectStatus(await context.request.post("/api/" + endpoint + "/", { data: fields }), [400], endpoint + " duplicate");
+    }
+    const badPhoto = await context.request.post("/api/posts/", { multipart: {
+      title: "Invalid photo", image: { name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not an image") }
+    }});
+    await expectStatus(badPhoto, [400], "Invalid image rejected");
+    const png = await fs.readFile("verification-artifacts/e2e-fixture.png");
+    const photo = await json(await context.request.post("/api/posts/", { multipart: {
+      title: "Isolated photo " + engineName, image: { name: "fixture.png", mimeType: "image/png", buffer: png }
+    }}), [201], "Local test image upload");
+    assert(photo.image);
+
+    // Enough synthetic posts to exercise real server pagination.
+    for (let i = 0; i < 10; i++) {
+      await expectStatus(await context.request.post("/api/posts/", { data: { title: title + " page " + i } }), [201], "Pagination fixture");
+    }
+    const first = await json(await context.request.get("/api/posts/?search=" + encodeURIComponent(title)), [200], "Search/pagination page one");
+    assert(first.next && first.results.length === 10);
+    const next = new URL(first.next);
+    assert.equal(next.origin, backendOrigin);
+    const nextPage = await json(await context.request.get("/api" + next.pathname + next.search), [200], "Page two through proxy");
+    assert(nextPage.results.length >= 1);
+    await context.clearCookies({ name: "my-app-auth" });
+    await expectStatus(await context.request.get("/api/dj-rest-auth/user/"), [401], "Missing access cookie");
+    await expectStatus(await context.request.post("/api/dj-rest-auth/token/refresh/", { data: {} }), [200], "Cookie refresh");
+    assert.equal((await json(await context.request.get("/api/dj-rest-auth/user/"), [200], "Refreshed session")).username, ownerName);
+    await expectStatus(await context.request.post("/api/dj-rest-auth/logout/", { data: {} }), [200, 204], "Logout");
+    await expectStatus(await context.request.get("/api/dj-rest-auth/user/"), [401], "Logged out user endpoint");
+    assert.deepEqual(browserErrors, [], "Unhandled browser errors");
+    assert.deepEqual(directApiRequests, [], "Browser bypassed first-party proxy");
+    console.log(engineName + ": real browser login, authenticated API, owner checks, text/photo posts, likes/comments/follows, dog records, pagination, refresh/logout passed");
+  } finally {
+    await guest.dispose();
+    await member.dispose();
+    await context.close();
+    await browser.close();
+  }
+}
+
+(async () => {
+  for (const [name, engine] of [["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]) {
+    await verify(name, engine);
+  }
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
