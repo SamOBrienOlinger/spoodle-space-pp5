@@ -1,0 +1,63 @@
+name: Production proxy and modernization checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proxy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - run: node --test scripts/verify-live-proxy.cjs
+  candidate:
+    name: Node 24 / Axios 1 / CRA 5 candidate (not a deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - name: Resolve candidate lockfile in isolated CI workspace
+        run: |
+          npm pkg set engines.node=24.x engines.npm=11.x
+          printf '24\n' > .nvmrc
+          npm install --save-exact axios@1 react-scripts@5.0.1
+          npm ci
+      - name: Run existing and new component tests
+        env:
+          CI: 'true'
+        run: npm test -- --watchAll=false --runInBand
+      - name: Build live app
+        env:
+          CI: 'true'
+          PUBLIC_URL: '/'
+          REACT_APP_PAGES_PREVIEW: 'false'
+        run: npm run build
+      - name: Build separate API-disabled preview
+        env:
+          CI: 'true'
+          PUBLIC_URL: '/spoodle-space-pp5'
+          REACT_APP_PAGES_PREVIEW: 'true'
+        run: npm run build
+      - name: Capture candidate dependency audit
+        if: always()
+        run: npm audit --json > candidate-audit.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-dependency-resolution
+          path: |
+            package.json
+            package-lock.json
+            .nvmrc
+            candidate-audit.json

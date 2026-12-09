@@ -3,12 +3,7 @@ const http = require("http");
 const https = require("https");
 const path = require("path");
 
-const port = process.env.PORT || 3000;
-const buildDirectory = path.join(__dirname, "build");
-const apiTarget = new URL(
-  process.env.API_TARGET || "https://spoodlespace.herokuapp.com"
-);
-
+const defaultBuildDirectory = path.join(__dirname, "build");
 const contentTypes = {
   ".css": "text/css; charset=UTF-8",
   ".html": "text/html; charset=UTF-8",
@@ -20,83 +15,173 @@ const contentTypes = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+const hopByHop = new Set(["connection", "keep-alive", "proxy-authenticate",
+  "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
+const filteredHeaders = (headers) => {
+  const result = {};
+  const nominated = String(headers.connection || "").toLowerCase().split(",").map(s => s.trim());
+  for (const [key, value] of Object.entries(headers)) {
+    if (!hopByHop.has(key) && !nominated.includes(key)) result[key] = value;
+  }
+  return result;
 };
 
-const proxyApiRequest = (request, response) => {
-  const targetPath = request.url.replace(/^\/api/, "") || "/";
-  const headers = { ...request.headers, host: apiTarget.host };
+function resolveTarget(value) {
+  const target = new URL(value);
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(target.hostname);
+  if ((target.protocol !== "https:" && !(local && target.protocol === "http:")) ||
+      target.username || target.password || target.pathname !== "/" || target.search || target.hash) {
+    throw new Error("API_TARGET must be an HTTPS origin (HTTP loopback is allowed for isolated tests).");
+  }
+  return target;
+}
 
-  const proxyRequest = https.request(
-    {
-      protocol: apiTarget.protocol,
-      hostname: apiTarget.hostname,
-      port: apiTarget.port || 443,
+function sendError(response, status, detail) {
+  if (response.headersSent) { response.destroy(); return; }
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=UTF-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(JSON.stringify({ detail }));
+}
+
+function createServer({
+  buildDirectory = defaultBuildDirectory,
+  apiTarget = process.env.API_TARGET || "https://spoodlespace.herokuapp.com",
+  proxyTimeout = 20000,
+} = {}) {
+  const target = resolveTarget(apiTarget);
+  const buildRoot = path.resolve(buildDirectory);
+
+  function proxyApiRequest(request, response, requestUrl) {
+    // All supported browsers send an Origin or fetch metadata on cross-site writes.
+    // Preserve first-party requests and CLI clients. This supplements, not replaces,
+    // the backend's cookie and CSRF controls.
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+      const origin = request.headers.origin;
+      let sameHost = true;
+      if (origin) {
+        try {
+          const parsed = new URL(origin);
+          const isLoopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
+          sameHost = parsed.host === request.headers.host &&
+            (parsed.protocol === "https:" || (isLoopback && parsed.protocol === "http:"));
+        } catch { sameHost = false; }
+      }
+      if (!sameHost || request.headers["sec-fetch-site"] === "cross-site") {
+        request.resume();
+        sendError(response, 403, "Cross-site API writes are not permitted.");
+        return;
+      }
+    }
+
+    const targetPath = (requestUrl.pathname.slice(4) || "/") + requestUrl.search;
+    const headers = { ...filteredHeaders(request.headers), host: target.host };
+    // Do not trust forwarding headers supplied by the client.
+    delete headers.forwarded;
+    delete headers["x-forwarded-host"];
+    delete headers["x-forwarded-proto"];
+    delete headers["x-forwarded-port"];
+    delete headers["x-forwarded-for"];
+    const transport = target.protocol === "https:" ? https : http;
+    const upstream = transport.request({
+      protocol: target.protocol,
+      hostname: target.hostname.replace(/^\[|\]$/g, ""),
+      port: target.port || (target.protocol === "https:" ? 443 : 80),
       method: request.method,
       path: targetPath,
       headers,
-    },
-    (proxyResponse) => {
-      const responseHeaders = { ...proxyResponse.headers };
-
+    }, (upstreamResponse) => {
+      const responseHeaders = filteredHeaders(upstreamResponse.headers);
       if (responseHeaders["set-cookie"]) {
         responseHeaders["set-cookie"] = responseHeaders["set-cookie"].map(
-          (cookie) => cookie.replace(/;\s*Domain=[^;]+/i, "")
+          cookie => cookie.replace(/;\s*Domain=[^;]+/ig, "")
         );
       }
-
-      response.writeHead(proxyResponse.statusCode, responseHeaders);
-      proxyResponse.pipe(response);
-    }
-  );
-
-  proxyRequest.on("error", (error) => {
-    console.error("API proxy error", error.message);
-    if (!response.headersSent) {
-      response.writeHead(502, { "Content-Type": "application/json" });
-    }
-    response.end(JSON.stringify({ detail: "API temporarily unavailable." }));
-  });
-
-  request.pipe(proxyRequest);
-};
-
-const serveFrontend = (request, response) => {
-  const requestPath = decodeURIComponent(request.url.split("?")[0]);
-  const relativePath = requestPath === "/" ? "index.html" : requestPath.slice(1);
-  const candidatePath = path.resolve(buildDirectory, relativePath);
-  const safeCandidate = candidatePath.startsWith(buildDirectory)
-    ? candidatePath
-    : path.join(buildDirectory, "index.html");
-
-  fs.stat(safeCandidate, (statError, stats) => {
-    const filePath = !statError && stats.isFile()
-      ? safeCandidate
-      : path.join(buildDirectory, "index.html");
-
-    fs.readFile(filePath, (readError, contents) => {
-      if (readError) {
-        response.writeHead(500, { "Content-Type": "text/plain; charset=UTF-8" });
-        response.end("Unable to load SpoodleSpace.");
-        return;
-      }
-
-      response.writeHead(200, {
-        "Content-Type": contentTypes[path.extname(filePath)] || "application/octet-stream",
-      });
-      response.end(contents);
+      // Never permit a shared cache to store authenticated responses.
+      responseHeaders["cache-control"] = "private, no-store";
+      responseHeaders["x-content-type-options"] = "nosniff";
+      response.writeHead(upstreamResponse.statusCode, responseHeaders);
+      upstreamResponse.on("error", () => response.destroy());
+      upstreamResponse.pipe(response);
     });
-  });
-};
+    upstream.setTimeout(proxyTimeout, () => {
+      upstream.destroy();
+      sendError(response, 504, "API response timed out.");
+    });
+    upstream.on("error", () => {
+      if (!response.destroyed && !response.writableEnded) {
+        sendError(response, 502, "API temporarily unavailable.");
+      }
+    });
+    request.on("aborted", () => upstream.destroy());
+    response.on("close", () => { if (!response.writableEnded) upstream.destroy(); });
+    request.pipe(upstream);
+  }
 
-http
-  .createServer((request, response) => {
-    if (request.url === "/api" || request.url.startsWith("/api/")) {
-      proxyApiRequest(request, response);
+  function serveFrontend(request, response, requestUrl) {
+    if (!["GET", "HEAD"].includes(request.method)) {
+      sendError(response, 405, "Method not allowed.");
       return;
     }
+    let decoded;
+    try { decoded = decodeURIComponent(requestUrl.pathname); }
+    catch { sendError(response, 400, "Invalid request path."); return; }
+    if (decoded.includes("\0") || decoded.includes("\\") || decoded.split("/").includes("..")) {
+      sendError(response, 400, "Invalid request path.");
+      return;
+    }
+    const candidate = path.resolve(buildRoot, "." + decoded);
+    const relative = path.relative(buildRoot, candidate);
+    if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+      sendError(response, 400, "Invalid request path.");
+      return;
+    }
+    fs.stat(candidate, (error, stats) => {
+      const exists = !error && stats.isFile();
+      if (!exists && path.extname(decoded)) {
+        sendError(response, 404, "Asset not found.");
+        return;
+      }
+      const filename = exists ? candidate : path.join(buildRoot, "index.html");
+      fs.readFile(filename, (readError, contents) => {
+        if (readError) {
+          sendError(response, 503, "Unable to load SpoodleSpace.");
+          return;
+        }
+        response.writeHead(200, {
+          "Content-Type": contentTypes[path.extname(filename)] || "application/octet-stream",
+          "Cache-Control": path.extname(filename) === ".html" ? "no-cache" : "public, max-age=3600",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(request.method === "HEAD" ? undefined : contents);
+      });
+    });
+  }
 
-    serveFrontend(request, response);
-  })
-  .listen(port, () => {
-    console.log(`SpoodleSpace frontend listening on port ${port}`);
+  return http.createServer((request, response) => {
+    if (!request.url || !request.url.startsWith("/") || request.url.startsWith("//")) {
+      sendError(response, 400, "Invalid request target.");
+      return;
+    }
+    let requestUrl;
+    try { requestUrl = new URL(request.url, "http://localhost"); }
+    catch { sendError(response, 400, "Invalid request URL."); return; }
+    if (requestUrl.pathname === "/api" || requestUrl.pathname.startsWith("/api/")) {
+      proxyApiRequest(request, response, requestUrl);
+    } else {
+      serveFrontend(request, response, requestUrl);
+    }
   });
+}
+
+module.exports = { createServer };
+
+if (require.main === module) {
+  const port = process.env.PORT || 3000;
+  createServer().listen(port, () => console.log("SpoodleSpace frontend listening on port " + port));
+}
