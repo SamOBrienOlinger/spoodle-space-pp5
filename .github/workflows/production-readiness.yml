@@ -32,7 +32,14 @@ jobs:
           npm pkg set engines.node=24.x engines.npm=11.x
           printf '24\n' > .nvmrc
           npm install --save-exact axios@1 react-scripts@5.0.1
+          # A legacy lock entry held Babel at 7.21.4 while newer parser
+          # plugins require at least 7.22. Resolve a consistent Babel 7 core.
+          npm install --save-dev --save-exact '@babel/core@^7.22.0'
+          npm pkg set 'overrides.@babel/core=$@babel/core'
+          npm install --package-lock-only
           npm ci
+          node -e "const v=require('@babel/core/package.json').version; if(!/^7\\.(2[2-9]|[3-9][0-9]|[1-9][0-9]{2,})\\./.test(v)) throw Error('Incompatible Babel '+v); console.log('Candidate Babel '+v)"
+          npm ls @babel/core
       - name: Run existing and new component tests
         env:
           CI: 'true'

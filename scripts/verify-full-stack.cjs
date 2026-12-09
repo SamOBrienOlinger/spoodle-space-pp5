@@ -53,6 +53,15 @@ async function verify(engineName, browserType) {
     // Only the real local frontend and its proxy may receive browser traffic.
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await page.goto("/signin");
+    // Make the same explicit privacy-preserving choice as a first-time user.
+    // Do not seed consent, force clicks, hide the banner with CSS or weaken
+    // authentication assertions. Necessary account cookies remain available.
+    const privacy = page.getByRole("region", { name: "Your cookie and privacy choices" });
+    await privacy.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await page.evaluate(() => localStorage.getItem("spoodlespace:privacy:v1")), null);
+    await privacy.getByRole("button", { name: "Reject optional", exact: true }).click();
+    await privacy.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("spoodlespace:privacy:v1")).drafts), false);
     await page.getByLabel("Username").fill(ownerName);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: /^Sign in$/i }).click();
@@ -60,6 +69,7 @@ async function verify(engineName, browserType) {
     assert.equal(await page.getByText("Design preview.", { exact: true }).count(), 0);
     const owner = await json(await context.request.get("/api/dj-rest-auth/user/"), [200], "Browser cookie session");
     assert.equal(owner.username, ownerName);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("spoodlespace:privacy:v1")).drafts), false, "Reject optional remains in effect after authentication");
     const cookies = await context.cookies();
     assert(cookies.some(c => c.name === "my-app-auth" && c.httpOnly));
     assert(cookies.some(c => c.name === "my-refresh-token" && c.httpOnly));

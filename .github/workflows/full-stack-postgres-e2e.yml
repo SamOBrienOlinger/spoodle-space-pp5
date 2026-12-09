@@ -49,6 +49,11 @@ jobs:
           python -m pip install "setuptools<81"
           python -m pip install -r requirements.txt
           python manage.py migrate --noinput
+      - name: Run companion backend's locked-dependency validation and readiness tests
+        working-directory: backend
+        run: |
+          python manage.py test --settings=spoodle_space.test_settings --noinput --verbosity 2
+          python manage.py makemigrations --check --dry-run --settings=spoodle_space.test_settings
       - uses: actions/setup-node@v4
         with:
           node-version: '16.20.0'
