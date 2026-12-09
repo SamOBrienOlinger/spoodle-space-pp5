@@ -36,11 +36,15 @@ async function run() {
     const privacy=page.getByRole("region",{name:"Your cookie and privacy choices"});
     await privacy.getByRole("button",{name:"Accept optional",exact:true}).click();
     await privacy.waitFor({state:"hidden"});
+    for (const route of ["/signin","/signup"]) {
+      await page.goto(base + route);
+      await page.getByRole("heading",{name:"Accounts are unavailable in this preview",exact:true}).waitFor();
+    }
     await page.goto(base + "/profile");
     await page.getByText("Sample member profile.", {exact:false}).waitFor();
     await page.goto(base + "/posts/create");
-    await page.getByLabel("Title").fill("Synthetic local draft");
-    await page.getByLabel("Content").fill("Preview only; never transmitted.");
+    await page.getByRole("textbox",{name:"Title",exact:true}).fill("Synthetic local draft");
+    await page.getByRole("textbox",{name:"Content",exact:true}).fill("Preview only; never transmitted.");
     await page.getByRole("button",{name:"Preview post",exact:true}).click();
     await page.getByRole("heading",{name:"Your local preview"}).waitFor();
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("spoodlespace:privacy:v1")).drafts),true);
