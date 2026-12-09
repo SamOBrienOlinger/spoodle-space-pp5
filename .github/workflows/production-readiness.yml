@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.x'
+          node-version: '24.22.3'
       - uses: ./.github/actions/install-frontend-candidate
       - name: Run existing and new component tests
         env:

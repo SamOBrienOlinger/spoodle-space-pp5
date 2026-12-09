@@ -9,7 +9,7 @@ The install action reuses run 48310071560 artifact candidate-dependency-resoluti
 (ID 16287163297) after verifying the manifest and lock SHA256 hashes. The lock
 resolved Axios 1.22.0, CRA 5.0.1, Babel 7.29.17 and Node 24.22.3/npm 11.19.1.
 It runs npm ci, not npm install; the old root lock remains unchanged in Git.
-Artifact retention is finite: if the snapshot expires, the job intentionally
+The snapshot is currently scheduled to expire on 9 March 2027 at 13:14 UTC. Artifact retention is finite: if the snapshot expires, the job intentionally
 fails rather than silently re-resolve. Archive the exact verified package.json
 and package-lock.json in a dedicated candidate directory in a subsequent
 reviewed commit; keep the checksums. The Python candidate is resolved separately
@@ -41,7 +41,7 @@ No force-upgrade is authorized. Prioritize:
 ## Release verification
 
 The isolated workflow runs both existing locked and modernized stacks, with
-backend pinned to fc3fe022d08c1e38edd7a65556d7099b43b86724. It records the actual checkout SHAs and lock
+backend pinned to 4bc72690c4b7fd65abde77f8ee05ac804bbed728. It records the actual checkout SHAs and lock
 hashes, separates Django/proxy readiness and browser stages, captures synthetic
 failure diagnostics, tests invalid password/refresh and checks direct-backend
 hostile-origin writes separately. A security gate failure must be investigated,
