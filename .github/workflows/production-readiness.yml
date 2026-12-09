@@ -45,9 +45,17 @@ jobs:
           PUBLIC_URL: '/spoodle-space-pp5'
           REACT_APP_PAGES_PREVIEW: 'true'
         run: npm run build
+      - name: Verify static preview remains independent
+        env:
+          NODE_PATH: /tmp/spoodle-preview-browser/node_modules
+        run: |
+          npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
+          /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
+          node scripts/verify-preview-isolation.cjs
       - name: Capture candidate dependency audit
         if: always()
         run: |
+          node scripts/verify-candidate-lock.cjs
           npm audit --json > candidate-audit.json || test -s candidate-audit.json
           node -e "const a=require('./candidate-audit.json'); if(!a.metadata?.vulnerabilities) throw Error('Audit unavailable'); console.log(a.metadata.vulnerabilities)"
       - uses: actions/upload-artifact@v4
