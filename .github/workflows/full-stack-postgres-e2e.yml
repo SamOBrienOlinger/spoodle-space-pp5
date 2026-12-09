@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
-          ref: 47aa577afbbd263b35941dc0a4eec2b315a057d2
+          ref: 303e1621d12330c72091faeedd0208ff97d21af5
           path: backend
           persist-credentials: false
       - uses: actions/setup-python@v5
