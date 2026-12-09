@@ -23,6 +23,22 @@ async function register(username) {
     await expectStatus(await client.post("/api/dj-rest-auth/registration/", {
       data: { username, password1: password, password2: password }
     }), [201], "Register isolated account");
+    const user = await login(client, username);
+    // The production model's Cloudinary public ID is not a filesystem path.
+    // Upload a real synthetic PNG through the authenticated API so the isolated
+    // storage and browser exercise an actual, valid profile media URL.
+    const fixture = await fs.readFile("verification-artifacts/e2e-fixture.png");
+    const profile = await json(await client.patch("/api/profiles/" + user.profile_id + "/", {
+      multipart: { image: { name: "profile.png", mimeType: "image/png", buffer: fixture } }
+    }), [200], "Upload isolated profile photo");
+    const media = new URL(profile.image);
+    assert.equal(media.origin, backendOrigin);
+    assert(media.pathname.startsWith("/media/"), "Profile media must use the isolated media directory");
+    const image = await client.get(media.href);
+    await expectStatus(image, [200], "Read uploaded profile media");
+    assert.match(image.headers()["content-type"] || "", /^image\/png/);
+    assert.deepEqual(await image.body(), fixture);
+
   } finally { await client.dispose(); }
 }
 async function login(client, username) {
@@ -47,11 +63,18 @@ async function verify(engineName, browserType) {
     const browserErrors = [];
     const directApiRequests = [];
     page.on("pageerror", error => browserErrors.push(error.message));
+    const isIsolatedMedia = req => {
+      const url = new URL(req.url());
+      return url.origin === backendOrigin && url.pathname.startsWith("/media/") &&
+        ["GET", "HEAD"].includes(req.method()) && req.resourceType() === "image";
+    };
     page.on("request", req => {
-      if (req.url().startsWith(backendOrigin) && !new URL(req.url()).pathname.startsWith("/media/")) directApiRequests.push(req.url());
+      if (new URL(req.url()).origin === backendOrigin && !isIsolatedMedia(req)) directApiRequests.push(req.url());
     });
-    // Only the real local frontend and its proxy may receive browser traffic.
-    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    // The real first-party proxy remains the only API route. Allow only local
+    // synthetic image reads from the isolated media directory, not API calls,
+    // third-party network access or writes to the media server.
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin || isIsolatedMedia(route.request()) ? route.continue() : route.abort());
     await page.goto("/signin");
     // Make the same explicit privacy-preserving choice as a first-time user.
     // Do not seed consent, force clicks, hide the banner with CSS or weaken
@@ -115,6 +138,19 @@ async function verify(engineName, browserType) {
       title: "Isolated photo " + engineName, image: { name: "fixture.png", mimeType: "image/png", buffer: png }
     }}), [201], "Local test image upload");
     assert(photo.image);
+    const uploaded = new URL(photo.image);
+    assert.equal(uploaded.origin, backendOrigin);
+    assert(uploaded.pathname.startsWith("/media/"));
+    const stored = await context.request.get(uploaded.href);
+    await expectStatus(stored, [200], "Read uploaded post photo");
+    assert.match(stored.headers()["content-type"] || "", /^image\/png/);
+    assert.deepEqual(await stored.body(), png);
+    await page.goto("/posts/" + photo.id);
+    // Verify the exact uploaded media actually renders in the browser.
+    const uploadedImage = page.locator('img[src="' + uploaded.href + '"]');
+    await uploadedImage.first().waitFor({state:"visible",timeout:30000});
+    await uploadedImage.first().evaluate(img => img.decode());
+    assert(await uploadedImage.first().evaluate(img => img.complete && img.naturalWidth > 0));
 
     // Enough synthetic posts to exercise real server pagination.
     for (let i = 0; i < 10; i++) {

@@ -40,6 +40,8 @@ jobs:
           npm ci
           node -e "const v=require('@babel/core/package.json').version; if(!/^7\\.(2[2-9]|[3-9][0-9]|[1-9][0-9]{2,})\\./.test(v)) throw Error('Incompatible Babel '+v); console.log('Candidate Babel '+v)"
           npm ls @babel/core
+      - name: Normalize deprecated Bootstrap 4 print-color declaration in candidate workspace
+        run: node scripts/prepare-candidate-bootstrap.cjs
       - name: Run existing and new component tests
         env:
           CI: 'true'
