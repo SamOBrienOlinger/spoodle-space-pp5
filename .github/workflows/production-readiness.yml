@@ -19,7 +19,8 @@ jobs:
       - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs
   candidate:
     name: Node 24 / Axios 1 / CRA 5 candidate (not a deployment)
-    runs-on: ubuntu-latest
+    # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
