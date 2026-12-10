@@ -202,6 +202,14 @@ async function verify(engineName, browserType) {
     const nextPage = await json(await context.request.get("/api" + next.pathname + next.search), [200], "Page two through proxy");
     assert(nextPage.results.length >= 1);
     await page.waitForLoadState("networkidle");
+    await page.goto("/search?q=" + encodeURIComponent(title));
+    const more = page.getByRole("button", {name: "A few more good dogs"});
+    await more.waitFor({state:"visible"});
+    const pageTwo = page.waitForResponse(r => new URL(r.url()).origin === origin && new URL(r.url()).pathname === "/api/posts/" && new URL(r.url()).searchParams.get("page") === "2");
+    await more.click();
+    assert.equal((await pageTwo).status(),200);
+    await page.getByText(title,{exact:true}).first().waitFor();
+    await page.waitForLoadState("networkidle");
     await context.clearCookies({ name: "my-app-auth" });
     await expectStatus(await context.request.get("/api/dj-rest-auth/user/"), [401], "Missing access cookie");
     await expectStatus(await write(context.request, "post", "/api/dj-rest-auth/token/refresh/", { data: {} }), [200], "Cookie refresh");

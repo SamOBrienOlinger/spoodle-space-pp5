@@ -253,3 +253,21 @@ caching of account responses, and real test-account authentication on
 Chromium, Firefox and WebKit. Establish the exact staging URLs and access
 first; no staging deployment, production configuration or DNS changes are
 authorized here.
+
+## Deployment manifest promotion (draft release preparation)
+
+The root package.json and package-lock.json are now byte-identical to the
+audited Vite manifest and lock under dependency-security. CI verifies the
+root files against the review checksum before npm ci. Node 24 and npm 11
+are declared in the deployment manifest (the CI runtime remains 24.22.3
+and 11.19.1); the Heroku build log must confirm supported patch versions.
+Archived legacy package files are only used by the legacy test control
+and offline audit. Current Pages/visual/mobile workflows use Node 24.
+The backend companion is pinned to 7831fdadb720d8250eb0d5a1a09e2ac15c100d35 with the audited
+Python root requirements. The modernized matrix first migrates a populated
+synthetic legacy schema, verifies retained record IDs/password hashes/media
+references, checks deployment settings, collects static files, and runs the
+browser/security matrix. Feed pagination now explicitly follows the first-party
+proxy; tests exercise the real Load More button. The release phase rejects a
+preview build or an incompatible backend contract before activating the
+frontend. No live release, migration, config or DNS action is performed by CI.

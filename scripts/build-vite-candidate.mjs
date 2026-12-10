@@ -3,7 +3,7 @@
 import { build, createLogger } from "vite";
 import { createRequire } from "node:module";
 import { transformAsync } from "@babel/core";
-import { mkdtempSync, cpSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, cpSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,14 @@ try {
     }
   });
   assert(existsSync(resolve(root,"build/index.html")),"Vite did not write the application HTML");
+  const source = process.env.SOURCE_VERSION || process.env.GITHUB_SHA || "";
+  const version = /^[a-f0-9]{40}$/i.test(source) ? source : null;
+  writeFileSync(resolve(root,"build/release-version.json"), JSON.stringify({
+    mode: preview === "true" ? "preview" : "live",
+    base: prefix + "/",
+    sourceCommit: version,
+    apiOrigin: apiOrigin || "https://spoodlespace.herokuapp.com"
+  }) + "\n");
 } finally {
   rmSync(publicDir,{recursive:true,force:true});
 }

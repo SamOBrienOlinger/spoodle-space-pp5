@@ -1,5 +1,5 @@
-name: Install maintained Vite security candidate
-description: Install the exact audited and integrated repository-stored Vite candidate lock; never re-resolve.
+name: Install audited release dependencies
+description: Verify and install the audited dependency manifest and lock now promoted into the application root.
 runs:
   using: composite
   steps:
@@ -10,9 +10,8 @@ runs:
         test "$(node --version)" = v24.22.3
         test "$(npm --version)" = 11.19.1
         (cd dependency-security && sha256sum --strict --check vite-candidate.sha256)
-        cp dependency-security/vite-candidate-package.json package.json
-        cp dependency-security/vite-candidate-package-lock.json package-lock.json
-        printf '24\n' > .nvmrc
+        cmp package.json dependency-security/vite-candidate-package.json
+        cmp package-lock.json dependency-security/vite-candidate-package-lock.json
         node scripts/verify-vite-candidate-lock.cjs
         npm ci --no-audit --no-fund
         cmp package.json dependency-security/vite-candidate-package.json

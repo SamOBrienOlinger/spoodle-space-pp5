@@ -1,30 +1,24 @@
 {
   "date": "2026-12-10",
-  "frontendTestedHead": "ffd5c00cdf0bed2e53ef97b05df0f1ee28f35a57",
-  "frontendTestedMergeCommit": "2456c55b05cb0e404b47727e5b7d11bd34c94f8c",
+  "frontendTestedHead": "9cbf68f953a03a4c995fc7dba9b5fbbdd1dfb830",
+  "frontendTestedMergeCommit": "eafd306af08675a94b44d69bba5e102c927da9cb",
   "backendHead": "930fa41b00aa5b0008bf82aab484b1754123553d",
   "node": "24.22.3",
   "npm": "11.19.1",
-  "candidateRun": 48602327757,
-  "candidateArtifact": 16430464458,
-  "manifestPath": "dependency-security/vite-candidate-package.json",
-  "lockPath": "dependency-security/vite-candidate-package-lock.json",
-  "checksumsPath": "dependency-security/vite-candidate.sha256",
-  "archiveCommit": "901bde56ed1f8bf0731d22bb56a6ed4d71f480ff",
-  "manifestSHA256": "7f8fb923cdb093dd877d02bfcefbd0ade93d3d97ad200df764521016d26791cb",
-  "lockSHA256": "622184facd6e70c8092759ed2da67f4ad53cf836a5f4898ce7c44e7d09772689",
-  "lockGitBlobSHA1": "476e2e6bbe1ad14e4e9973ff3fb8f6b31c38ee97",
+  "candidateRun": 48596547441,
+  "candidateArtifact": 16429366872,
+  "expiresAt": "2027-03-10T16:44:38Z",
+  "manifestSHA256": "adaef27ff99ffe2d36cd9592b1d8dc2a37fe1447c0151328634851970c395a71",
+  "lockSHA256": "eadb34a068fdb2e3216a5a506cf4054d2bc8b5f42671987a50708e969c5069e7",
   "pythonLockSHA256": "68052acff1a7fff56fd8d26647edb0c957e04bf3f8a421e932f503bb43f54e59",
-  "integrationRun": 48602327752,
-  "modernizedArtifact": 16433150869,
+  "integrationRun": 48596547516,
+  "modernizedArtifact": 16428972685,
   "frontendAudit": {
     "critical": 0,
-    "high": 0,
-    "moderate": 19,
-    "low": 0,
-    "total": 19,
-    "allAffectedLockNodesDevelopmentOnly": true,
-    "affectedLockNodes": 26
+    "high": 8,
+    "moderate": 48,
+    "low": 4,
+    "total": 60
   },
   "pythonAudit": {
     "candidate": 0,
@@ -37,5 +31,5 @@
     "low": 11,
     "total": 229
   },
-  "releaseGate": "Critical/high candidate gate passed; moderate findings reviewed separately. No production release approval. Exact pinned installer rerun and authenticated staging/Heroku readiness are outstanding."
+  "releaseGate": "blocked: eight high-severity CRA toolchain findings; no merge or deployment"
 }

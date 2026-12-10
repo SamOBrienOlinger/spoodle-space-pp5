@@ -43,9 +43,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
-          ref: 930fa41b00aa5b0008bf82aab484b1754123553d
+          ref: 7831fdadb720d8250eb0d5a1a09e2ac15c100d35
           path: backend
           persist-credentials: false
+      - if: matrix.stack == 'modernized'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Rehearse upgrade from the legacy PostgreSQL schema
+        if: matrix.stack == 'modernized'
+        working-directory: backend
+        env:
+          DJANGO_SETTINGS_MODULE: spoodle_space.test_settings
+        run: |
+          python -m pip install "setuptools<81"
+          python -m pip install -r requirements-legacy.txt
+          python manage.py migrate --noinput
+          python scripts/rehearse-upgrade.py seed
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.stack == 'modernized' && '3.12' || '3.10' }}
@@ -54,13 +68,14 @@ jobs:
         working-directory: backend
         run: |
           python -m pip install "setuptools<81"
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-legacy.txt
           python manage.py migrate --noinput
       - name: Install modernized backend and apply migrations only to disposable PostgreSQL
         if: matrix.stack == 'modernized'
         working-directory: backend
         run: |
-          python -m pip install -r requirements-modernization.lock
+          cmp requirements.txt requirements-modernization.lock
+          python -m pip install -r requirements.txt
           python -m pip check
           python -m pip freeze > ../requirements-modernization.lock
           diff -u <(sort -f requirements-modernization.lock) <(sort -f ../requirements-modernization.lock)
@@ -71,6 +86,22 @@ jobs:
         run: |
           python manage.py test --settings=spoodle_space.test_settings --noinput --verbosity 2
           python manage.py makemigrations --check --dry-run --settings=spoodle_space.test_settings
+      - name: Verify the migrated synthetic legacy records
+        if: matrix.stack == 'modernized'
+        working-directory: backend
+        env:
+          DJANGO_SETTINGS_MODULE: spoodle_space.modernization_test_settings
+        run: python scripts/rehearse-upgrade.py verify
+      - name: Check deployment settings and collect static files (isolated)
+        if: matrix.stack == 'modernized'
+        working-directory: backend
+        env:
+          DJANGO_SETTINGS_MODULE: spoodle_space.modernization_settings
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/spoodle_test
+          SECRET_KEY: ci-only-build-verification-not-a-deployment-key-2026-12-10
+        run: |
+          python manage.py check --deploy --fail-level ERROR
+          python manage.py collectstatic --noinput
       - name: Validate modernized backend and migrations
         if: matrix.stack == 'modernized'
         working-directory: backend
@@ -82,7 +113,10 @@ jobs:
         with:
           node-version: ${{ matrix.stack == 'modernized' && '24.22.3' || '16.20.0' }}
       - if: matrix.stack == 'locked'
-        run: npm ci --no-audit --no-fund
+        run: |
+          cp dependency-security/legacy/package.json package.json
+          cp dependency-security/legacy/package-lock.json package-lock.json
+          npm ci --no-audit --no-fund
       - if: matrix.stack == 'modernized'
         uses: ./.github/actions/install-frontend-candidate
       - name: Record exact source commits

@@ -150,7 +150,7 @@ test("profile places the dog above posts and exposes account settings", async ()
 });
 
 test("feed keeps sorting, query, loaded pages and scroll when returning from a post", async () => {
-  axiosReq.get.mockResolvedValue({ data: { ...page([post]), next: "/posts/?page=2" } });
+  axiosReq.get.mockResolvedValue({ data: { ...page([post]), next: "https://spoodlespace.herokuapp.com/posts/?page=2" } });
   const { history } = mount(<Switch><Route exact path="/"><PostsPage /></Route><Route path="/posts/:id"><Link to="/?q=walk&sort=-likes_count">Return to feed</Link></Route></Switch>, "/?q=walk&sort=-likes_count");
   await screen.findByRole("heading", { name: "A good walk" });
   expect(axiosReq.get.mock.calls[0][0]).toContain("search=walk");
@@ -158,6 +158,7 @@ test("feed keeps sorting, query, loaded pages and scroll when returning from a p
   axiosReq.get.mockResolvedValue({ data: page([{ ...post, id: 8, title: "Another walk" }]) });
   fireEvent.click(screen.getByRole("button", { name: "A few more good dogs" }));
   await screen.findByRole("heading", { name: "Another walk" });
+  expect(axiosReq.get).toHaveBeenLastCalledWith("posts/?page=2", expect.any(Object));
   Object.defineProperty(window, "scrollY", { configurable: true, value: 720 }); fireEvent.scroll(window);
   fireEvent.click(screen.getByRole("link", { name: "Another walk" }));
   expect(history.location.pathname).toBe("/posts/8");
