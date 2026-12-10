@@ -72,6 +72,12 @@ jobs:
           npm audit --json > candidate-audit.json || test -s candidate-audit.json
           node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json
           sha256sum package.json package-lock.json > candidate-lock.sha256
+      - name: Audit production-only dependency graph
+        if: always()
+        run: |
+          test -f candidate-resolution-complete.txt
+          npm audit --omit=dev --json > candidate-runtime-audit.json || test -s candidate-runtime-audit.json
+          node scripts/report-dependency-audit.cjs candidate-runtime-audit.json candidate-runtime-audit-summary.json --release-gate
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,6 +90,8 @@ jobs:
             candidate-audit-summary.json
             candidate-lock.sha256
             candidate-resolution-complete.txt
+            candidate-runtime-audit.json
+            candidate-runtime-audit-summary.json
 
   legacy-node-audit:
     name: Audit existing locked Node dependencies (diagnostic)
@@ -147,3 +155,61 @@ jobs:
         with:
           name: python-dependency-audit
           path: dependency-audit/
+
+  public-https-connectivity:
+    name: Read-only public endpoint and TLS diagnostics (not staging)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify known public hosts without credentials or writes
+        run: |
+          python - <<'PY'
+          import json, ssl, urllib.request, urllib.error
+          endpoints = [
+              ("legacy-frontend", "https://spoodle-space-pp5.herokuapp.com/", "html"),
+              ("legacy-backend", "https://spoodlespace.herokuapp.com/", "json"),
+              ("legacy-frontend-proxy", "https://spoodle-space-pp5.herokuapp.com/api/posts/?page_size=1", "json"),
+              ("legacy-backend-posts", "https://spoodlespace.herokuapp.com/posts/?page_size=1", "json"),
+              ("custom-domain", "https://spoodlespace.socialfabricsoftware.com/", "html"),
+              ("github-pages-project", "https://samobrienolinger.github.io/spoodle-space-pp5/", "html"),
+              ("public-cloudinary-site-image", "https://res.cloudinary.com/dzhbg6go0/image/upload/v1670254218/CockapooClub/furry-fun_gsmi28.webp", "image"),
+          ]
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+          for label, url, kind in endpoints:
+              result = {"endpoint": label, "url": url, "verified_tls": False}
+              try:
+                  request = urllib.request.Request(url, method="HEAD" if kind == "image" else "GET",
+                      headers={"User-Agent": "SpoodleSpace-read-only-release-diagnostics/1", "Accept": "application/json" if kind == "json" else "*/*"})
+                  with opener.open(request, timeout=15) as response:
+                      result.update(verified_tls=True, status=response.status, content_type=response.headers.get("Content-Type","").split(";")[0])
+                      if kind == "json":
+                          # Never print posts, account names, cookies, credentials or response bodies.
+                          body = response.read(2*1024*1024)
+                          try:
+                              data = json.loads(body)
+                              result["valid_json"] = True
+                              if "posts" in label or "proxy" in label:
+                                  result["paginated_posts_shape"] = isinstance(data, dict) and isinstance(data.get("results"), list) and isinstance(data.get("count"), int)
+                          except (ValueError, UnicodeError):
+                              result["valid_json"] = False
+                      elif kind == "html":
+                          body = response.read(512*1024).decode("utf-8", errors="replace")
+                          result["html_root_present"] = 'id="root"' in body
+                          result["html_title_spoodlespace"] = "<title>SpoodleSpace</title>" in body
+              except urllib.error.HTTPError as error:
+                  result.update(verified_tls=True, status=error.code, content_type=error.headers.get("Content-Type","").split(";")[0])
+                  if 300 <= error.code < 400:
+                      from urllib.parse import urlsplit, urljoin
+                      redirect = urlsplit(urljoin(url, error.headers.get("Location","")))
+                      result["redirect_origin"] = redirect.scheme + "://" + redirect.netloc
+              except (urllib.error.URLError, OSError, TimeoutError) as error:
+                  reason = getattr(error, "reason", error)
+                  result["error_class"] = type(reason).__name__
+              print("PUBLIC_CONNECTIVITY " + json.dumps(result, sort_keys=True))
+          print("Public endpoint checks do not establish authenticated staging, PostgreSQL, or Cloudinary Admin API readiness.")
+          PY
