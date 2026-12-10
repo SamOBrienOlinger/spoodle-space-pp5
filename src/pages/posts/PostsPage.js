@@ -13,6 +13,7 @@ import FeedSkeleton from "../../components/FeedSkeleton";
 import PopularProfiles from "../profiles/PopularProfiles";
 import styles from "../../styles/PostsPage.module.css";
 import { axiosReq } from "../../api/axiosDefaults";
+import { firstPartyPagePath } from "../../api/pagination";
 import { useCurrentUser } from "../../contexts/CurrentUserContext";
 
 const EMPTY_POSTS = { results: [] };
@@ -98,7 +99,7 @@ export default function PostsPage({ message, filter = "", searchPage = false }) 
     const generation = feedGeneration.current;
     setLoadingMore(true); setPageError("");
     try {
-      const { data } = await axiosReq.get(posts.next, { timeout: 20000 });
+      const { data } = await axiosReq.get(firstPartyPagePath(posts.next), { timeout: 20000 });
       if (!Array.isArray(data.results)) throw new Error("Invalid feed response");
       if (generation !== feedGeneration.current) return;
       setPosts(prev => ({ ...prev, next: data.next, results: [...prev.results, ...data.results.filter(p => !prev.results.some(old => old.id === p.id))] }));

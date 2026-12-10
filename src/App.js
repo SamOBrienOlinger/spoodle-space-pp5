@@ -43,7 +43,7 @@ function App() {
     <div className={styles.App}>
       {isPagesPreview && <a className={styles.SkipLink} href="#main-content">Skip to content</a>}
       <NavBar />
-      <Container fluid className={styles.Main}>
+      <Container fluid id="app-content" className={styles.Main}>
         <NotificationContainer />
         {isPagesPreview && <PreviewBanner />}
         {isPagesPreview ? <PreviewPages /> : <Switch>

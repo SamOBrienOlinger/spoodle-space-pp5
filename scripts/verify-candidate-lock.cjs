@@ -1,0 +1,12 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+assert.equal(manifest.dependencies.axios, "1.22.0");
+assert.equal(manifest.dependencies["react-scripts"], "5.0.1");
+assert.equal(manifest.devDependencies["@babel/core"], "7.29.17");
+assert.equal(manifest.overrides["@babel/core"], "$@babel/core");
+const versions = Object.entries(lock.packages).filter(([path]) => /(^|\/)node_modules\/@babel\/core$/.test(path));
+assert(versions.length > 0);
+for (const [path, entry] of versions) assert.equal(entry.version, "7.29.17", path);
+console.log("Reviewed Babel core: " + versions.length + " locked instance(s) at 7.29.17");

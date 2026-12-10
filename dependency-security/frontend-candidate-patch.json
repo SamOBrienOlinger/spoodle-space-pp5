@@ -1,0 +1,33 @@
+{
+  "removeDevDependencies": [
+    "msw",
+    "serve"
+  ],
+  "dependencies": {
+    "@testing-library/jest-dom": "6.9.1"
+  },
+  "overrides": {
+    "loader-utils@2": "2.0.4",
+    "websocket-driver@0.7": "0.8.3",
+    "brace-expansion@1": "1.1.21",
+    "compression@1": "1.8.2",
+    "js-yaml@3": "3.15.2",
+    "path-to-regexp@1": "1.9.0",
+    "minimatch@3": "3.1.5",
+    "external-editor": {
+      "tmp": "0.2.6"
+    },
+    "lodash@4": "4.18.1",
+    "resolve-url-loader": "5.0.0",
+    "serialize-javascript": "7.1.5",
+    "postcss@8": "8.5.34"
+  },
+  "expectedAbsent": [
+    "msw",
+    "@mswjs/interceptors",
+    "@xmldom/xmldom",
+    "serve",
+    "serve-handler"
+  ],
+  "description": "Reviewed candidate changes. Lodash 4.18.1 fixes the 4.18.0 modular template regression; two targeted build-tool overrides replace the old PostCSS and serialization chains. Production and legacy locks remain unchanged."
+}

@@ -29,7 +29,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 16.20.0
+          node-version: '24.22.3'
           cache: npm
 
       - name: Install dependencies
@@ -47,6 +47,7 @@ jobs:
           CI: "true"
         run: |
           npm run build
+          node scripts/verify-vite-build.cjs
           for route in search posts/create my-dog profile signin signup; do
             mkdir -p "build/$route"
             cp build/index.html "build/$route/index.html"

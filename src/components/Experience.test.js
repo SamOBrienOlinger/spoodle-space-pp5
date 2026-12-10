@@ -8,6 +8,9 @@ import PostPage from "../pages/posts/PostPage";
 import PostsPage from "../pages/posts/PostsPage";
 import PostForm from "../pages/posts/PostForm";
 import ProfilePage from "../pages/profiles/ProfilePage";
+import Profile from "../pages/profiles/Profile";
+import DogCollection from "./DogCollection";
+import { ProfileDataProvider, useProfileData } from "../contexts/ProfileDataContext";
 import MyDogPage from "../pages/doghub/MyDogPage";
 import DeleteDialog from "./DeleteDialog";
 import NavBar from "./NavBar";
@@ -149,8 +152,77 @@ test("profile places the dog above posts and exposes account settings", async ()
   expect(screen.getByText("About Sam")).toBeInTheDocument();
 });
 
+test("dog collection loads absolute backend pagination through the first-party client", async () => {
+  const first = { id: 20, owner: "sam", dog_name: "Riley" };
+  axiosReq.get.mockResolvedValueOnce({ data: { ...page([first]), next: "https://spoodlespace.herokuapp.com/dogprofiles/?page=2" } })
+    .mockResolvedValueOnce({ data: page([{ ...first, id: 21, dog_name: "Milo" }]) });
+  mount(<DogCollection kind="profile" />);
+  await screen.findByRole("heading", { name: "Riley" });
+  fireEvent.click(screen.getByRole("button", { name: "Load more", exact: true }));
+  await screen.findByRole("heading", { name: "Milo" });
+  expect(screen.getByRole("heading", { name: "Riley" })).toBeInTheDocument();
+  expect(axiosReq.get).toHaveBeenLastCalledWith("dogprofiles/?page=2", expect.any(Object));
+});
+
+test("profile posts keep existing posts when loading an absolute backend next page", async () => {
+  axiosReq.get.mockImplementation(url => Promise.resolve({ data: url.startsWith("/profiles/") ? { ...profile, dog_profile: null }
+    : url === "posts/?owner__profile=50&page=2" ? page([{ ...post, id: 8, title: "Another walk" }])
+    : { ...page([post]), next: "https://spoodlespace.herokuapp.com/posts/?owner__profile=50&page=2" } }));
+  mount(<Route path="/profiles/:id"><ProfilePage /></Route>, "/profiles/50");
+  await screen.findByRole("heading", { name: "A good walk" });
+  fireEvent.click(screen.getByRole("button", { name: "Load more posts", exact: true }));
+  await screen.findByRole("heading", { name: "Another walk" });
+  expect(screen.getByRole("heading", { name: "A good walk" })).toBeInTheDocument();
+  expect(axiosReq.get).toHaveBeenLastCalledWith("posts/?owner__profile=50&page=2", expect.any(Object));
+});
+
+test("post comments load absolute backend pagination through the first-party client", async () => {
+  const comment = { id: 1, owner: "aoife", profile_id: 71, content: "First comment" };
+  axiosReq.get.mockImplementation(url => Promise.resolve({ data: url === "/posts/7/" ? post
+    : url === "comments/?post=7&page=2" ? page([{ ...comment, id: 2, content: "Second comment" }])
+    : { ...page([comment]), next: "https://spoodlespace.herokuapp.com/comments/?post=7&page=2" } }));
+  mount(<Route path="/posts/:id"><PostPage /></Route>, "/posts/7");
+  await screen.findByText("First comment");
+  fireEvent.click(screen.getByRole("button", { name: "Load more comments", exact: true }));
+  await screen.findByText("Second comment");
+  expect(screen.getByText("First comment")).toBeInTheDocument();
+  expect(axiosReq.get).toHaveBeenLastCalledWith("comments/?post=7&page=2", expect.any(Object));
+});
+
+test("profile follow addresses the owner user when profile and user IDs differ", async () => {
+  let followed = false;
+  axiosReq.get.mockImplementation(url => Promise.resolve({ data: url === "/profiles/71/"
+    ? { id: 71, owner_id: 9, owner: "aoife", dog_profile: null, following_id: followed ? 501 : null }
+    : page([]) }));
+  axiosRes.post.mockImplementation(() => { followed = true; return Promise.resolve({ data: { id: 501 } }); });
+  mount(<Route path="/profiles/:id"><ProfilePage /></Route>, "/profiles/71");
+  fireEvent.click(await screen.findByRole("button", { name: "Follow", exact: true }));
+  await screen.findByRole("button", { name: "Unfollow", exact: true });
+  expect(axiosRes.post).toHaveBeenCalledWith("/followers/", { followed: 9 });
+});
+
+function PopularFollowFixture() {
+  const record = useProfileData().popularProfiles.results[0];
+  return record ? <Profile profile={record} /> : null;
+}
+
+test.each([9, undefined])("popular profile follow uses owner_id %s and rejects missing ownership", async owner_id => {
+  axiosReq.get.mockResolvedValue({ data: page([{ id: 71, owner_id, owner: "aoife", followers_count: 2 }]) });
+  axiosRes.post.mockResolvedValue({ data: { id: 501 } });
+  mount(<ProfileDataProvider><PopularFollowFixture /></ProfileDataProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Follow aoife", exact: true }));
+  if (owner_id) {
+    await screen.findByRole("button", { name: "Unfollow aoife", exact: true });
+    expect(axiosRes.post).toHaveBeenCalledWith("/followers/", { followed: owner_id });
+  } else {
+    await screen.findByRole("alert");
+    expect(axiosRes.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Follow aoife", exact: true })).toBeEnabled();
+  }
+});
+
 test("feed keeps sorting, query, loaded pages and scroll when returning from a post", async () => {
-  axiosReq.get.mockResolvedValue({ data: { ...page([post]), next: "/posts/?page=2" } });
+  axiosReq.get.mockResolvedValue({ data: { ...page([post]), next: "https://spoodlespace.herokuapp.com/posts/?page=2" } });
   const { history } = mount(<Switch><Route exact path="/"><PostsPage /></Route><Route path="/posts/:id"><Link to="/?q=walk&sort=-likes_count">Return to feed</Link></Route></Switch>, "/?q=walk&sort=-likes_count");
   await screen.findByRole("heading", { name: "A good walk" });
   expect(axiosReq.get.mock.calls[0][0]).toContain("search=walk");
@@ -158,6 +230,7 @@ test("feed keeps sorting, query, loaded pages and scroll when returning from a p
   axiosReq.get.mockResolvedValue({ data: page([{ ...post, id: 8, title: "Another walk" }]) });
   fireEvent.click(screen.getByRole("button", { name: "A few more good dogs" }));
   await screen.findByRole("heading", { name: "Another walk" });
+  expect(axiosReq.get).toHaveBeenLastCalledWith("posts/?page=2", expect.any(Object));
   Object.defineProperty(window, "scrollY", { configurable: true, value: 720 }); fireEvent.scroll(window);
   fireEvent.click(screen.getByRole("link", { name: "Another walk" }));
   expect(history.location.pathname).toBe("/posts/8");

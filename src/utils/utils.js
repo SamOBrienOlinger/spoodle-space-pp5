@@ -1,9 +1,10 @@
 import jwtDecode from "jwt-decode";
 import { axiosReq } from "../api/axiosDefaults";
+import { firstPartyPagePath } from "../api/pagination";
 
 export const fetchMoreData = async (resource, setResource) => {
   try {
-    const { data } = await axiosReq.get(resource.next);
+    const { data } = await axiosReq.get(firstPartyPagePath(resource.next));
     setResource((prevResource) => ({
       ...prevResource,
       next: data.next,

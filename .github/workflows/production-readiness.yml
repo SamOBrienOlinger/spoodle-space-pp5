@@ -1,0 +1,217 @@
+name: Production proxy and modernization checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proxy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs
+  candidate:
+    name: Node 24 / Vite 8 release verification (not a deployment)
+    # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: ./.github/actions/install-frontend-candidate
+      - name: Verify retired high-severity chains are absent
+        run: node scripts/verify-vite-candidate-lock.cjs
+      - name: Run existing and new component tests
+        env:
+          CI: 'true'
+        run: npm test -- --watchAll=false --runInBand
+      - name: Build live app
+        env:
+          CI: 'true'
+          PUBLIC_URL: '/'
+          REACT_APP_PAGES_PREVIEW: 'false'
+        run: |
+          npm run build
+          node scripts/verify-vite-build.cjs
+      - name: Build separate API-disabled preview
+        env:
+          CI: 'true'
+          PUBLIC_URL: '/spoodle-space-pp5'
+          REACT_APP_PAGES_PREVIEW: 'true'
+        run: |
+          npm run build
+          node scripts/verify-vite-build.cjs
+          for route in search posts/create my-dog profile signin signup; do
+            mkdir -p "build/$route"
+            cp build/index.html "build/$route/index.html"
+          done
+          cp build/index.html build/404.html
+          node scripts/verify-pages-preview.cjs
+      - name: Verify static preview remains independent
+        env:
+          NODE_PATH: /tmp/spoodle-preview-browser/node_modules
+        run: |
+          npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
+          /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
+          node scripts/verify-preview-isolation.cjs
+      - name: Capture candidate dependency audit
+        if: always()
+        run: |
+          test -f candidate-resolution-complete.txt || { echo 'Candidate did not resolve/install; refusing to label old lock as remediated'; exit 1; }
+          npm audit --json > candidate-audit.json || test -s candidate-audit.json
+          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json
+          sha256sum package.json package-lock.json > candidate-lock.sha256
+      - name: Audit production-only dependency graph
+        if: always()
+        run: |
+          test -f candidate-resolution-complete.txt
+          npm audit --omit=dev --json > candidate-runtime-audit.json || test -s candidate-runtime-audit.json
+          node scripts/report-dependency-audit.cjs candidate-runtime-audit.json candidate-runtime-audit-summary.json --release-gate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-dependency-resolution
+          path: |
+            package.json
+            package-lock.json
+            .nvmrc
+            candidate-audit.json
+            candidate-audit-summary.json
+            candidate-lock.sha256
+            candidate-resolution-complete.txt
+            candidate-runtime-audit.json
+            candidate-runtime-audit-summary.json
+
+  legacy-node-audit:
+    name: Audit existing locked Node dependencies (diagnostic)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Audit archived legacy lock without installing or running it
+        run: |
+          cd dependency-security/legacy
+          npm audit --package-lock-only --json > ../../legacy-audit.json || test -s ../../legacy-audit.json
+          cd ../..
+          node scripts/report-dependency-audit.cjs legacy-audit.json legacy-audit-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-node-dependency-audit
+          path: |
+            legacy-audit.json
+            legacy-audit-summary.json
+  candidate-security-gate:
+    name: Candidate critical and high severity release gate
+    runs-on: ubuntu-22.04
+    needs: candidate
+    if: always() && !cancelled()
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-dependency-resolution
+          path: candidate-evidence
+      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --release-gate
+  python-dependency-audit:
+    name: Audit pinned legacy and modernized Python dependencies
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SamOBrienOlinger/drf-spoodle-space
+          ref: a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Scan pinned Python requirements
+        run: |
+          python -m venv /tmp/spoodle-audit
+          /tmp/spoodle-audit/bin/pip install pip-audit==2.10.1
+          /tmp/spoodle-audit/bin/python -m pip_audit --version
+          /tmp/spoodle-audit/bin/python scripts/audit-dependencies.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-dependency-audit
+          path: dependency-audit/
+
+  public-https-connectivity:
+    name: Read-only public endpoint and TLS diagnostics (not staging)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify known public hosts without credentials or writes
+        run: |
+          python - <<'PY'
+          import json, ssl, urllib.request, urllib.error
+          endpoints = [
+              ("legacy-frontend", "https://spoodle-space-pp5.herokuapp.com/", "html"),
+              ("legacy-backend", "https://spoodlespace.herokuapp.com/", "json"),
+              ("legacy-frontend-proxy", "https://spoodle-space-pp5.herokuapp.com/api/posts/?page_size=1", "json"),
+              ("legacy-backend-posts", "https://spoodlespace.herokuapp.com/posts/?page_size=1", "json"),
+              ("custom-domain", "https://spoodlespace.socialfabricsoftware.com/", "html"),
+              ("github-pages-project", "https://samobrienolinger.github.io/spoodle-space-pp5/", "html"),
+              ("public-cloudinary-site-image", "https://res.cloudinary.com/dzhbg6go0/image/upload/v1670254218/CockapooClub/furry-fun_gsmi28.webp", "image"),
+          ]
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+          for label, url, kind in endpoints:
+              result = {"endpoint": label, "url": url, "verified_tls": False}
+              try:
+                  request = urllib.request.Request(url, method="HEAD" if kind == "image" else "GET",
+                      headers={"User-Agent": "SpoodleSpace-read-only-release-diagnostics/1", "Accept": "application/json" if kind == "json" else "*/*"})
+                  with opener.open(request, timeout=15) as response:
+                      result.update(verified_tls=True, status=response.status, content_type=response.headers.get("Content-Type","").split(";")[0])
+                      if kind == "json":
+                          # Never print posts, account names, cookies, credentials or response bodies.
+                          body = response.read(2*1024*1024)
+                          try:
+                              data = json.loads(body)
+                              result["valid_json"] = True
+                              if "posts" in label or "proxy" in label:
+                                  result["paginated_posts_shape"] = isinstance(data, dict) and isinstance(data.get("results"), list) and isinstance(data.get("count"), int)
+                          except (ValueError, UnicodeError):
+                              result["valid_json"] = False
+                      elif kind == "html":
+                          body = response.read(512*1024).decode("utf-8", errors="replace")
+                          result["html_root_present"] = 'id="root"' in body
+                          result["html_title_spoodlespace"] = "<title>SpoodleSpace</title>" in body
+              except urllib.error.HTTPError as error:
+                  result.update(verified_tls=True, status=error.code, content_type=error.headers.get("Content-Type","").split(";")[0])
+                  if 300 <= error.code < 400:
+                      from urllib.parse import urlsplit, urljoin
+                      redirect = urlsplit(urljoin(url, error.headers.get("Location","")))
+                      result["redirect_origin"] = redirect.scheme + "://" + redirect.netloc
+              except (urllib.error.URLError, OSError, TimeoutError) as error:
+                  reason = getattr(error, "reason", error)
+                  result["error_class"] = type(reason).__name__
+              print("PUBLIC_CONNECTIVITY " + json.dumps(result, sort_keys=True))
+          print("Public endpoint checks do not establish authenticated staging, PostgreSQL, or Cloudinary Admin API readiness.")
+          PY
