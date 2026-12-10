@@ -113,3 +113,20 @@ npm ci, the SockJS loopback transport compatibility test, builds, audit and
 functional matrix pass. The patched Python candidate scan (same workflow,
 artifact 16428082893) reported zero known findings; legacy Python still has
 201 raw entries. Do not equate scanner zero with a guarantee of security.
+
+The first installed security candidate (run 48595819188, artifact
+16429731469) returned 0 critical, 12 high, 48 moderate, 4 low (64 total).
+The loopback SockJS test and all 40 component tests passed. The build failed
+with lodash/template.js ReferenceError assignWith is not defined. The
+maintainer's 4.18.1 release fixes the modular template defect and is the
+fixed version in GHSA-r5fr-rjxr-66jc; do not revert to 4.17.21.
+See https://github.com/lodash/lodash/releases/tag/4.18.1 and
+https://github.com/lodash/lodash/issues/6167.
+The next candidate also tests resolve-url-loader 5.0.0 (supports webpack 4+
+and PostCSS 8, https://github.com/bholloway/resolve-url-loader/releases/tag/5.0.0)
+and serialize-javascript 7.1.5, with PostCSS pinned to the already installed
+8.5.34. These are explicit, candidate-only build-tool major overrides,
+not a blanket npm audit force upgrade. Smoke-test their actual APIs, both
+builds and browser matrix. Do not force SVGO/css-select or webpack-dev-server
+major replacements into CRA's old configuration; remaining high findings
+must be tracked as a build-tool migration release blocker.

@@ -23,6 +23,12 @@ for (const [name,version] of Object.entries({"loader-utils":"2.0.4","websocket-d
 }
 
 const lodashPin = manifest.overrides["lodash@4"];
-assert.equal(lodashPin,"4.18.0","Published patched lodash pin");
+assert.equal(lodashPin,"4.18.1","Published patched lodash pin");
 assert(versions("lodash").length>0 && versions("lodash").every(v=>v===lodashPin),"Lodash patched pin not resolved");
 console.log("Lodash resolved: "+versions("lodash").join(", "));
+
+for(const [name,version] of Object.entries({"resolve-url-loader":"5.0.0","serialize-javascript":"7.1.5","postcss":"8.5.34"})) {
+  const values=versions(name);
+  assert(values.length>0&&values.every(v=>v===version),name+" unexpected versions: "+values.join(", "));
+  console.log(name+": "+values.join(", "));
+}

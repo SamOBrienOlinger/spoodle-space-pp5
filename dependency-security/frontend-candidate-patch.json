@@ -17,7 +17,10 @@
     "external-editor": {
       "tmp": "0.2.6"
     },
-    "lodash@4": "4.18.0"
+    "lodash@4": "4.18.1",
+    "resolve-url-loader": "5.0.0",
+    "serialize-javascript": "7.1.5",
+    "postcss@8": "8.5.34"
   },
   "expectedAbsent": [
     "msw",
@@ -26,5 +29,5 @@
     "serve",
     "serve-handler"
   ],
-  "description": "Exact reviewed candidate changes: lodash 4.18.0 verified published by CI. The generated lock is checksum-pinned in the install action. tmp is removed by resolution or must be patched to 0.2.6 if present."
+  "description": "Reviewed candidate changes. Lodash 4.18.1 fixes the 4.18.0 modular template regression; two targeted build-tool overrides replace the old PostCSS and serialization chains. Production and legacy locks remain unchanged."
 }
