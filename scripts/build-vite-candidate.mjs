@@ -1,6 +1,7 @@
 // Build only: no Vite development server, no runtime dependency on Vite.
 // Keep the original React 17 application, public template, and Node proxy.
-import { build } from "vite";
+import { build, createLogger } from "vite";
+import { createRequire } from "node:module";
 import { transformAsync } from "@babel/core";
 import { mkdtempSync, cpSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
+const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../", import.meta.url));
 const rawBase = process.env.PUBLIC_URL || "/";
 assert(/^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]*\/?$/.test(rawBase) &&
@@ -29,8 +31,16 @@ try {
     recursive: true,
     filter: path => resolve(path) !== resolve(root,"public/index.html")
   });
+  const logger = createLogger();
+  const warn = logger.warn.bind(logger);
+  logger.warn = (message, options) => {
+    if (/externalized for browser compatibility/i.test(message)) throw new Error(message);
+    warn(message, options);
+  };
   await build({
-    root, configFile:false, base:prefix + "/", publicDir,
+    root, configFile:false, base:prefix + "/", publicDir, customLogger:logger,
+    // react-notifications expects EventEmitter, formerly polyfilled by CRA.
+    resolve:{alias:[{find:/^events$/,replacement:require.resolve("events/")}]},
     plugins:[{
       name:"spoodlespace-existing-jsx",
       enforce:"pre",
