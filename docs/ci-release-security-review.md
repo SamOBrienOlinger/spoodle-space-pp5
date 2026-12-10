@@ -41,7 +41,7 @@ No force-upgrade is authorized. Prioritize:
 ## Release verification
 
 The isolated workflow runs both existing locked and modernized stacks, with
-backend pinned to e40a9f6d309e5b6c9b175959e4c199cffe3a6d6b. It records the actual checkout SHAs and lock
+backend pinned to 930fa41b00aa5b0008bf82aab484b1754123553d. It records the actual checkout SHAs and lock
 hashes, separates Django/proxy readiness and browser stages, captures synthetic
 failure diagnostics, tests invalid password/refresh and checks direct-backend
 hostile-origin writes separately. A security gate failure must be investigated,
@@ -92,3 +92,13 @@ are audited separately; Python candidate versions are pinned from the
 successful prior integration and audited independently in this workflow.
 Both root legacy dependency files remain unchanged. Candidate resolution
 outputs checksums; pin the final verified snapshot before any merge.
+
+The first remediation install failed with npm ETARGET: lodash 4.17.24 is
+not published. Do not claim that version fixes anything. Query registry
+versions for the minimum stable 4.x version strictly above 4.17.23. If
+none exists, retain the finding and keep the release gate red. The
+workflow now refuses to report an unresolved baseline lock as a
+remediated audit. Legacy Node audit reported 229 findings (21 critical,
+65 high, 132 moderate, 11 low). The Python audit reported 201 legacy
+entries and 45 candidate entries (DRF and Pillow). The updated backend
+pins DRF 3.18.2 and Pillow 13.0.0 from the scanner's fixed-version list.

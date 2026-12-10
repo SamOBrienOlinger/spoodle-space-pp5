@@ -29,3 +29,4 @@ runs:
         npm ci --no-audit --no-fund
         npm ls @babel/core
         node scripts/prepare-candidate-bootstrap.cjs
+        printf 'resolved-and-installed\n' > candidate-resolution-complete.txt
