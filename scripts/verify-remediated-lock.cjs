@@ -1,0 +1,22 @@
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const patch = require("../dependency-security/frontend-candidate-patch.json");
+const lock = JSON.parse(fs.readFileSync("package-lock.json","utf8"));
+const manifest = JSON.parse(fs.readFileSync("package.json","utf8"));
+const versions = name => Object.entries(lock.packages).filter(([p]) => p === "node_modules/"+name || p.endsWith("/node_modules/"+name)).map(([,v])=>v.version);
+for (const name of patch.expectedAbsent) assert.deepEqual(versions(name),[], name+" remains installed");
+for (const [name,version] of Object.entries(patch.dependencies)) {
+  assert.equal(manifest.dependencies[name],version,name+" manifest pin");
+  assert(versions(name).includes(version),name+" lock pin");
+}
+for (const [name,version] of Object.entries({"loader-utils":"2.0.4","websocket-driver":"0.8.3","brace-expansion":"1.1.21","compression":"1.8.2","js-yaml":"3.15.2","lodash":"4.17.24","path-to-regexp":"1.9.0","minimatch":"3.1.5","tmp":"0.2.6"})) {
+  const values=versions(name);
+  if(name==="websocket-driver" || name==="tmp" || name==="lodash") {
+    assert(values.length>0&&values.every(v=>v===version),name+" unexpected versions: "+values.join(", "));
+  } else {
+    const major=version.split(".")[0];
+    const scoped=values.filter(v=>v.split(".")[0]===major);
+    assert(scoped.length>0&&scoped.every(v=>v===version),name+" unexpected versions: "+values.join(", "));
+  }
+  console.log(name+": "+values.join(", "));
+}

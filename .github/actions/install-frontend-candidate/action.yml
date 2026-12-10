@@ -1,5 +1,5 @@
 name: Install reviewed frontend candidate
-description: Reproduce the successful isolated candidate from a SHA256-verified lock snapshot; never resolve new versions.
+description: Apply reviewed security pins to the verified candidate baseline; capture the tested resolved lock.
 runs:
   using: composite
   steps:
@@ -23,6 +23,9 @@ runs:
         test "$(node --version)" = v24.22.3
         test "$(npm --version)" = 11.19.1
         node scripts/verify-candidate-lock.cjs
+        node scripts/apply-candidate-security-patch.cjs
+        npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        node scripts/verify-remediated-lock.cjs
         npm ci --no-audit --no-fund
         npm ls @babel/core
         node scripts/prepare-candidate-bootstrap.cjs

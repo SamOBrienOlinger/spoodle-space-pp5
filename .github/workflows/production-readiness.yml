@@ -18,7 +18,7 @@ jobs:
           node-version: '24.22.3'
       - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs
   candidate:
-    name: Node 24 / Axios 1 / CRA 5 candidate (not a deployment)
+    name: Node 24 / Axios 1 / CRA 5 security candidate (not a deployment)
     # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -56,9 +56,9 @@ jobs:
       - name: Capture candidate dependency audit
         if: always()
         run: |
-          node scripts/verify-candidate-lock.cjs
           npm audit --json > candidate-audit.json || test -s candidate-audit.json
-          node -e "const a=require('./candidate-audit.json'); if(!a.metadata?.vulnerabilities) throw Error('Audit unavailable'); console.log(a.metadata.vulnerabilities)"
+          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json
+          sha256sum package.json package-lock.json > candidate-lock.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,3 +68,68 @@ jobs:
             package-lock.json
             .nvmrc
             candidate-audit.json
+            candidate-audit-summary.json
+            candidate-lock.sha256
+
+  legacy-node-audit:
+    name: Audit existing locked Node dependencies (diagnostic)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Audit existing lock without installing or running it
+        run: |
+          npm audit --package-lock-only --json > legacy-audit.json || test -s legacy-audit.json
+          node scripts/report-dependency-audit.cjs legacy-audit.json legacy-audit-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-node-dependency-audit
+          path: |
+            legacy-audit.json
+            legacy-audit-summary.json
+  candidate-security-gate:
+    name: Candidate critical and high severity release gate
+    runs-on: ubuntu-22.04
+    needs: candidate
+    if: always() && !cancelled()
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-dependency-resolution
+          path: candidate-evidence
+      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --release-gate
+  python-dependency-audit:
+    name: Audit pinned legacy and modernized Python dependencies
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SamOBrienOlinger/drf-spoodle-space
+          ref: e40a9f6d309e5b6c9b175959e4c199cffe3a6d6b
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Scan pinned Python requirements
+        run: |
+          python -m venv /tmp/spoodle-audit
+          /tmp/spoodle-audit/bin/pip install pip-audit
+          /tmp/spoodle-audit/bin/python -m pip_audit --version
+          /tmp/spoodle-audit/bin/python scripts/audit-dependencies.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-dependency-audit
+          path: dependency-audit/

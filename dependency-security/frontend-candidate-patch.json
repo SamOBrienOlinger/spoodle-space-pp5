@@ -1,0 +1,30 @@
+{
+  "removeDevDependencies": [
+    "msw",
+    "serve"
+  ],
+  "dependencies": {
+    "@testing-library/jest-dom": "6.9.1"
+  },
+  "overrides": {
+    "loader-utils@2": "2.0.4",
+    "websocket-driver@0.7": "0.8.3",
+    "brace-expansion@1": "1.1.21",
+    "compression@1": "1.8.2",
+    "js-yaml@3": "3.15.2",
+    "lodash@4": "4.17.24",
+    "path-to-regexp@1": "1.9.0",
+    "minimatch@3": "3.1.5",
+    "external-editor": {
+      "tmp": "0.2.6"
+    }
+  },
+  "expectedAbsent": [
+    "msw",
+    "@mswjs/interceptors",
+    "@xmldom/xmldom",
+    "serve",
+    "serve-handler"
+  ],
+  "description": "Candidate only. Pin compatible patch releases, remove unused test/serve dependencies, and test the narrowly scoped 0.x websocket-driver and tmp compatibility overrides. Do not force major CRA tooling upgrades."
+}

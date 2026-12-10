@@ -41,7 +41,7 @@ No force-upgrade is authorized. Prioritize:
 ## Release verification
 
 The isolated workflow runs both existing locked and modernized stacks, with
-backend pinned to c804a726574f9c3914dc65599d9ad10a4d50d418. It records the actual checkout SHAs and lock
+backend pinned to e40a9f6d309e5b6c9b175959e4c199cffe3a6d6b. It records the actual checkout SHAs and lock
 hashes, separates Django/proxy readiness and browser stages, captures synthetic
 failure diagnostics, tests invalid password/refresh and checks direct-backend
 hostile-origin writes separately. A security gate failure must be investigated,
@@ -66,3 +66,29 @@ supply synthetic tokens; the actual integrated suite uses Django cookies and
 tokens, with real browser login, creation, refresh, and both privacy choices.
 The frontend and backend changes must be released together after separate
 HTTPS staging verification, not independently. No production data changes.
+
+## Dependency remediation candidate (10 December 2026)
+
+The exact 81-finding audit from artifact 16308534050 is the baseline. The
+modernized install action now verifies the original candidate snapshot and
+applies a version-controlled set of security pins. The obsolete MSW setup is
+removed from Jest (component tests already mock API clients explicitly).
+The unused serve dev dependency and its handler chain are removed from the
+modernized manifest only. Unexpected component-test XHR calls fail closed.
+Upgrade jest-dom to its maintained 6.x API. Pin loader-utils 2.0.4 and
+websocket-driver 0.8.3, the patched floors from the archived advisory ranges.
+Other scoped patches address brace-expansion, compression, js-yaml, lodash,
+path-to-regexp, minimatch and external-editor's tmp dependency. The two
+0.x compatibility overrides require explicit testing; the production server
+uses built-in Node HTTP/HTTPS, not the development WebSocket server.
+The candidate lock verifier rejects remaining removed chains and unexpected
+patched versions. The audit gate is separate from build/functional results
+and fails if any critical/high findings remain. No audit suppression or
+forced major upgrade; inspect the resolved artifact before promotion.
+CRA's webpack-dev-server, SVGO, old PostCSS and terser chains may require a
+maintained build-tool migration, not untested major overrides. No dev server
+or build tool should be exposed in production. Legacy Node and Python locks
+are audited separately; Python candidate versions are pinned from the
+successful prior integration and audited independently in this workflow.
+Both root legacy dependency files remain unchanged. Candidate resolution
+outputs checksums; pin the final verified snapshot before any merge.
