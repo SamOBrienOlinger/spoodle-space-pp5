@@ -98,7 +98,9 @@ jobs:
           PUBLIC_URL: '/'
           REACT_APP_PAGES_PREVIEW: 'false'
           REACT_APP_API_ORIGIN: 'http://127.0.0.1:8000'
-        run: npm run build
+        run: |
+          npm run build
+          if test -f candidate-resolution-complete.txt; then node scripts/verify-vite-build.cjs; fi
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'

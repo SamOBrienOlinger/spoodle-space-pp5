@@ -156,3 +156,28 @@ with parity tests, not forcing incompatible major versions into CRA.
 The release gate remains red until remaining high/critical findings
 are remediated. No risk acceptance, merging, deployment, DNS or production
 database/credential changes are authorized by these results.
+
+## Maintained-build migration to eliminate remaining high findings
+
+The eight CRA toolchain findings are addressed by replacing react-scripts
+with Vite 8.4.2 in the isolated candidate. React 17, React Router 5, Axios
+1.22.0, Node server and API security contract are retained. Babel explicitly
+transforms the existing JSX-in-.js files; standalone Jest 30 runs all existing
+component tests. No Vite development server is used or exposed. The candidate
+build only embeds the three public build flags and preserves root and Pages
+project-prefix asset paths. The original root package.json/lock remain
+unchanged for the legacy control until coordinated release approval.
+
+The dependency verifier rejects the former SVG/CSS/webpack vulnerable chains
+and the actual npm audit release gate still requires zero high/critical.
+This first Vite candidate resolves standalone Jest packages once per job;
+the resulting manifest/lock must be frozen and compared to integrated
+evidence before promotion. There is no assumed vulnerability reduction
+until a complete audit is returned.
+
+The final CRA snapshot rerun 48597575237 had intermittent WebKit page errors
+at navigation/session refresh despite successful security gates. The E2E
+test now waits for page network idle before navigation or cookie changes;
+it does not discard or waive page errors. The visual verification browser
+system install timeout is extended from 4 to 10 minutes based on the
+previous runner timeout. No application or authentication control is relaxed.

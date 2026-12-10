@@ -83,7 +83,7 @@ async function verify(engineName, browserType) {
     page = await context.newPage();
     const browserErrors = [];
     const directApiRequests = [];
-    page.on("pageerror", error => browserErrors.push(error.message));
+    page.on("pageerror", error => browserErrors.push(error.stack || error.message));
     const isIsolatedMedia = req => {
       const url = new URL(req.url());
       return url.origin === backendOrigin && url.pathname.startsWith("/media/") &&
@@ -121,6 +121,7 @@ async function verify(engineName, browserType) {
     assert(!await page.evaluate(() => document.cookie.includes("my-app-auth=")));
     stage = "authenticated ownership and engagement";
     // Real browser write exercises the Axios interceptor, not just APIRequestContext.
+    await page.waitForLoadState("networkidle");
     await page.goto("/posts/create");
     const uiTitle = "Browser CSRF post " + engineName + " " + runId;
     await page.getByRole("textbox",{name:"Title",exact:true}).fill(uiTitle);
@@ -146,6 +147,7 @@ async function verify(engineName, browserType) {
     const reloaded = await json(await context.request.get(detailUrl), [200], "Persisted engagement");
     assert.equal(reloaded.likes_count, 1);
     assert.equal(reloaded.comments_count, 1);
+    await page.waitForLoadState("networkidle");
     await page.goto("/posts/" + post.id);
     await page.getByText(title, { exact: true }).first().waitFor({ timeout: 30000 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 4));
@@ -180,6 +182,7 @@ async function verify(engineName, browserType) {
     await expectStatus(stored, [200], "Read uploaded post photo");
     assert.match(stored.headers()["content-type"] || "", /^image\/png/);
     assert.deepEqual(await stored.body(), png);
+    await page.waitForLoadState("networkidle");
     await page.goto("/posts/" + photo.id);
     // Verify the exact uploaded media actually renders in the browser.
     const uploadedImage = page.locator('img[src="' + uploaded.href + '"]');
@@ -198,6 +201,7 @@ async function verify(engineName, browserType) {
     assert.equal(next.origin, backendOrigin);
     const nextPage = await json(await context.request.get("/api" + next.pathname + next.search), [200], "Page two through proxy");
     assert(nextPage.results.length >= 1);
+    await page.waitForLoadState("networkidle");
     await context.clearCookies({ name: "my-app-auth" });
     await expectStatus(await context.request.get("/api/dj-rest-auth/user/"), [401], "Missing access cookie");
     await expectStatus(await write(context.request, "post", "/api/dj-rest-auth/token/refresh/", { data: {} }), [200], "Cookie refresh");
@@ -218,11 +222,13 @@ async function verify(engineName, browserType) {
       await acceptedPage.getByRole("button",{name:/^Sign in$/i}).click();
       await acceptedPage.waitForURL(/\/feed(?:$|[?#])/);
       assert.equal(await acceptedPage.evaluate(()=>JSON.parse(localStorage.getItem("spoodlespace:privacy:v1")).drafts),true);
+      await acceptedPage.waitForLoadState("networkidle");
       await accepted.clearCookies({name:"my-app-auth"});
       const refreshed = acceptedPage.waitForResponse(r=>new URL(r.url()).pathname === "/api/dj-rest-auth/token/refresh/" && r.request().method()==="POST");
       await acceptedPage.reload();
       assert.equal((await refreshed).status(),200);
       assert.equal((await json(await accepted.request.get("/api/dj-rest-auth/user/"),[200],"Browser interceptor refresh")).username,ownerName);
+      await acceptedPage.waitForLoadState("networkidle");
       await expectStatus(await write(accepted.request,"post","/api/dj-rest-auth/logout/",{data:{}}),[200,204],"Accepted session logout");
       await expectStatus(await accepted.request.get("/api/dj-rest-auth/user/"),[401],"Accepted session logged out");
     } finally { await accepted.close(); }

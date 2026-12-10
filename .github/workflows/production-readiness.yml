@@ -18,10 +18,10 @@ jobs:
           node-version: '24.22.3'
       - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs
   candidate:
-    name: Node 24 / Axios 1 / CRA 5 security candidate (not a deployment)
+    name: Node 24 / Vite 8 security candidate (not a deployment)
     # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,8 +30,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - uses: ./.github/actions/install-frontend-candidate
-      - name: Verify patched WebSocket transport compatibility
-        run: node --test scripts/verify-candidate-websocket.cjs scripts/verify-candidate-build-tools.cjs
+      - name: Verify retired high-severity chains are absent
+        run: node scripts/verify-vite-candidate-lock.cjs
       - name: Run existing and new component tests
         env:
           CI: 'true'
@@ -41,13 +41,23 @@ jobs:
           CI: 'true'
           PUBLIC_URL: '/'
           REACT_APP_PAGES_PREVIEW: 'false'
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/verify-vite-build.cjs
       - name: Build separate API-disabled preview
         env:
           CI: 'true'
           PUBLIC_URL: '/spoodle-space-pp5'
           REACT_APP_PAGES_PREVIEW: 'true'
-        run: npm run build
+        run: |
+          npm run build
+          node scripts/verify-vite-build.cjs
+          for route in search posts/create my-dog profile signin signup; do
+            mkdir -p "build/$route"
+            cp build/index.html "build/$route/index.html"
+          done
+          cp build/index.html build/404.html
+          node scripts/verify-pages-preview.cjs
       - name: Verify static preview remains independent
         env:
           NODE_PATH: /tmp/spoodle-preview-browser/node_modules
