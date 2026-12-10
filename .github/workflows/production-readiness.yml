@@ -30,6 +30,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - uses: ./.github/actions/install-frontend-candidate
+      - name: Verify patched WebSocket transport compatibility
+        run: node --test scripts/verify-candidate-websocket.cjs
       - name: Run existing and new component tests
         env:
           CI: 'true'

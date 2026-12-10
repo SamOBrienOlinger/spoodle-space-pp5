@@ -102,3 +102,14 @@ remediated audit. Legacy Node audit reported 229 findings (21 critical,
 65 high, 132 moderate, 11 low). The Python audit reported 201 legacy
 entries and 45 candidate entries (DRF and Pillow). The updated backend
 pins DRF 3.18.2 and Pillow 13.0.0 from the scanner's fixed-version list.
+
+Registry resolution selected published lodash 4.18.0, installed the patched
+versions into the generated lock, and removed tmp entirely along with the
+MSW/serve chains. The first verifier incorrectly demanded a tmp installation;
+absence is preferable and now accepted. The resolved snapshot (artifact
+16429536147, run 48595420000) is checksum-pinned for both component and
+integrated jobs, not resolved anew. It is not a validated release lock until
+npm ci, the SockJS loopback transport compatibility test, builds, audit and
+functional matrix pass. The patched Python candidate scan (same workflow,
+artifact 16428082893) reported zero known findings; legacy Python still has
+201 raw entries. Do not equate scanner zero with a guarantee of security.

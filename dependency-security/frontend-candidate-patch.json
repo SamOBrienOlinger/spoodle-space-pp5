@@ -16,7 +16,8 @@
     "minimatch@3": "3.1.5",
     "external-editor": {
       "tmp": "0.2.6"
-    }
+    },
+    "lodash@4": "4.18.0"
   },
   "expectedAbsent": [
     "msw",
@@ -25,8 +26,5 @@
     "serve",
     "serve-handler"
   ],
-  "description": "Candidate only. Pin compatible patch releases, remove unused test/serve dependencies, and test the narrowly scoped 0.x websocket-driver and tmp compatibility overrides. Do not force major CRA tooling upgrades. The exact lodash 4.17.24 does not exist in the registry; discover a patched stable 4.x release, or retain it as an explicit audit blocker.",
-  "registryReviewedRange": {
-    "lodash": ">4.17.23 <5"
-  }
+  "description": "Exact reviewed candidate changes: lodash 4.18.0 verified published by CI. The generated lock is checksum-pinned in the install action. tmp is removed by resolution or must be patched to 0.2.6 if present."
 }

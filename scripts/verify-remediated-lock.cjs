@@ -11,6 +11,7 @@ for (const [name,version] of Object.entries(patch.dependencies)) {
 }
 for (const [name,version] of Object.entries({"loader-utils":"2.0.4","websocket-driver":"0.8.3","brace-expansion":"1.1.21","compression":"1.8.2","js-yaml":"3.15.2","path-to-regexp":"1.9.0","minimatch":"3.1.5","tmp":"0.2.6"})) {
   const values=versions(name);
+  if(name==="tmp" && values.length===0) { console.log("tmp: absent"); continue; }
   if(name==="websocket-driver" || name==="tmp") {
     assert(values.length>0&&values.every(v=>v===version),name+" unexpected versions: "+values.join(", "));
   } else {
@@ -22,5 +23,6 @@ for (const [name,version] of Object.entries({"loader-utils":"2.0.4","websocket-d
 }
 
 const lodashPin = manifest.overrides["lodash@4"];
-if (lodashPin) assert(versions("lodash").length>0 && versions("lodash").every(v=>v===lodashPin),"Lodash patched pin not resolved");
+assert.equal(lodashPin,"4.18.0","Published patched lodash pin");
+assert(versions("lodash").length>0 && versions("lodash").every(v=>v===lodashPin),"Lodash patched pin not resolved");
 console.log("Lodash resolved: "+versions("lodash").join(", "));
