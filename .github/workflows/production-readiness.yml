@@ -147,3 +147,53 @@ jobs:
         with:
           name: python-dependency-audit
           path: dependency-audit/
+
+  archive-reviewed-lock:
+    name: One-time archive of exact reviewed lock on draft PR 48
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 48 && github.event.pull_request.head.repo.full_name == 'SamOBrienOlinger/spoodle-space-pp5' && github.event.pull_request.head.ref == 'fix/production-readiness-proxy' && github.event.pull_request.draft == true
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: true
+      - name: Download exact successful audit snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-dependency-resolution
+          run-id: 48602327757
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reviewed-lock
+      - name: Check immutable provenance and archive only two files
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          if test -f dependency-security/vite-candidate-package-lock.json; then
+            echo "Reviewed lock already archived; no write performed."
+            exit 0
+          fi
+          test "$(git rev-parse HEAD^)" = "ffd5c00cdf0bed2e53ef97b05df0f1ee28f35a57"
+          test "$(git ls-remote origin refs/heads/fix/production-readiness-proxy | cut -f1)" = "$EXPECTED_HEAD"
+          (cd "$RUNNER_TEMP/reviewed-lock" && sha256sum --check <<'SUMS'
+          7f8fb923cdb093dd877d02bfcefbd0ade93d3d97ad200df764521016d26791cb  package.json
+          622184facd6e70c8092759ed2da67f4ad53cf836a5f4898ce7c44e7d09772689  package-lock.json
+          SUMS
+          )
+          cmp "$RUNNER_TEMP/reviewed-lock/package.json" dependency-security/vite-candidate-package.json
+          cp "$RUNNER_TEMP/reviewed-lock/package-lock.json" dependency-security/vite-candidate-package-lock.json
+          printf '%s  %s\n' \
+            '7f8fb923cdb093dd877d02bfcefbd0ade93d3d97ad200df764521016d26791cb' 'vite-candidate-package.json' \
+            '622184facd6e70c8092759ed2da67f4ad53cf836a5f4898ce7c44e7d09772689' 'vite-candidate-package-lock.json' \
+            > dependency-security/vite-candidate.sha256
+          git add -- dependency-security/vite-candidate-package-lock.json dependency-security/vite-candidate.sha256
+          git diff --cached --stat
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Archive exact audited and integrated Vite candidate lock'
+          git push origin HEAD:refs/heads/fix/production-readiness-proxy
+          git rev-parse HEAD
