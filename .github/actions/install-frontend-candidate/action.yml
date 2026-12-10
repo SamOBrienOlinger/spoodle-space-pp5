@@ -1,30 +1,21 @@
 name: Install maintained Vite security candidate
-description: Resolve the pinned Vite/Jest candidate plus the explicit browser EventEmitter compatibility dependency.
+description: Install the exact audited and integrated repository-stored Vite candidate lock; never re-resolve.
 runs:
   using: composite
   steps:
-    - name: Download audited Vite snapshot
-      uses: actions/download-artifact@v4
-      with:
-        name: candidate-dependency-resolution
-        run-id: 48599907279
-        github-token: ${{ github.token }}
-        path: ${{ runner.temp }}/spoodle-candidate
-    - name: Resolve and install maintained build and test dependencies
+    - name: Verify repository lock and install exact dependencies
       shell: bash
       run: |
-        (cd "$RUNNER_TEMP/spoodle-candidate" && sha256sum --check <<'SUMS'
-        2c10e6cef1efb23c740388d5f1440046a5bede6edde3096a7295c8840d72e047  package.json
-        58e965d3fd56263a2ba362538a569998b72f09376e0494f3bba318acdb0ca165  package-lock.json
-        SUMS
-        )
-        cp "$RUNNER_TEMP/spoodle-candidate/package-lock.json" .
-        cp dependency-security/vite-candidate-package.json package.json
-        printf '24\n' > .nvmrc
+        set -euo pipefail
         test "$(node --version)" = v24.22.3
         test "$(npm --version)" = 11.19.1
-        npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        (cd dependency-security && sha256sum --strict --check vite-candidate.sha256)
+        cp dependency-security/vite-candidate-package.json package.json
+        cp dependency-security/vite-candidate-package-lock.json package-lock.json
+        printf '24\n' > .nvmrc
         node scripts/verify-vite-candidate-lock.cjs
         npm ci --no-audit --no-fund
+        cmp package.json dependency-security/vite-candidate-package.json
+        cmp package-lock.json dependency-security/vite-candidate-package-lock.json
         npm ls --depth=0
         printf 'resolved-and-installed\n' > candidate-resolution-complete.txt
