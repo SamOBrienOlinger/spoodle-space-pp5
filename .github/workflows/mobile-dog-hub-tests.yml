@@ -72,7 +72,7 @@ jobs:
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
           # Pin the companion release so this check never needs production credentials.
-          ref: 7831fdadb720d8250eb0d5a1a09e2ac15c100d35
+          ref: a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:

@@ -129,7 +129,7 @@ async function runScenario(browser, scenario) {
         });
       }
       const navbar = document.querySelector('header.navbar');
-      const main = document.querySelector('[class*="App_Main"]');
+      const main = document.getElementById('app-content');
       return {
         viewportWidth: width,
         documentWidth: document.documentElement.scrollWidth,
@@ -141,7 +141,8 @@ async function runScenario(browser, scenario) {
     const errors = [];
     if (metrics.documentWidth > metrics.viewportWidth + 2) errors.push('document overflows');
     if (metrics.issues.length) errors.push('content does not fit');
-    if (metrics.navbarBottom > metrics.contentTop + 2) errors.push('fixed navigation covers page content');
+    if (metrics.contentTop === null) errors.push('application content container is missing');
+    else if (metrics.navbarBottom > metrics.contentTop + 2) errors.push('fixed navigation covers page content');
     if (pageErrors.length) errors.push(...pageErrors);
     results.push({ scenario: scenario.name, route: name, errors, ...metrics });
     if (errors.length) failures.push(scenario.name + '/' + name + ': ' + errors.join(', '));

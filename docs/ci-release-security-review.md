@@ -263,7 +263,7 @@ are declared in the deployment manifest (the CI runtime remains 24.22.3
 and 11.19.1); the Heroku build log must confirm supported patch versions.
 Archived legacy package files are only used by the legacy test control
 and offline audit. Current Pages/visual/mobile workflows use Node 24.
-The backend companion is pinned to 7831fdadb720d8250eb0d5a1a09e2ac15c100d35 with the audited
+The backend companion is pinned to a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6 with the audited
 Python root requirements. The modernized matrix first migrates a populated
 synthetic legacy schema, verifies retained record IDs/password hashes/media
 references, checks deployment settings, collects static files, and runs the
@@ -271,3 +271,32 @@ browser/security matrix. Feed pagination now explicitly follows the first-party
 proxy; tests exercise the real Load More button. The release phase rejects a
 preview build or an incompatible backend contract before activating the
 frontend. No live release, migration, config or DNS action is performed by CI.
+
+## Release preparation repairs and local verification
+
+The promotion commit f58bb137 removed the Vite HTML entry, standalone Jest
+configuration/mocks, candidate manifest/lock/checksum, and Vite verifiers while
+continuing to reference them. Restore these exact files from its parent;
+the root manifest SHA-256 remains 7f8fb923cdb093dd877d02bfcefbd0ade93d3d97ad200df764521016d26791cb
+and lock SHA-256 remains 622184facd6e70c8092759ed2da67f4ad53cf836a5f4898ce7c44e7d09772689.
+Targeted Git attributes preserve these reviewed bytes on Windows and Linux.
+The JSX transform now normalizes Windows paths; the responsive check selects
+a stable application container ID rather than CRA-specific generated classes.
+
+All list pagination, including dog records, profile posts and post comments,
+follows backend next URLs through the same-origin API proxy. Both follow
+callers address the profile's explicit owner_id (a user primary key), retaining
+the profile ID for routes and state updates. Missing ownership fails closed.
+Regression fixtures deliberately use different profile and user IDs.
+Under Heroku, the frontend rejects unknown routing hosts/forwarded schemes and
+redirects plain HTTP to HTTPS before serving the app or forwarding credentials.
+The exact allowed public hosts are the existing Heroku frontend and canonical
+SpoodleSpace domain; local HTTP integration is unaffected.
+
+Local verification uses the reviewed Node 24.22.3/npm 11.19.1 runtime and exact
+npm ci lock. Component tests, both live and Pages builds, asset/deep-link
+checks, static preview isolation and browser layout checks are separate from
+real PostgreSQL integration and authenticated hosted-service verification.
+The final companion workflow pin includes the collectstatic compatibility,
+user-owner serialization and Heroku HTTPS fixes. Exact-head CI must pass after
+publication; local fixtures never establish live account or media readiness.

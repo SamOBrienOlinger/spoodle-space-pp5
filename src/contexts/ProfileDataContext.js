@@ -14,8 +14,9 @@ export const ProfileDataProvider = ({ children }) => {
   const [profilesLoading, setProfilesLoading] = useState(!isPagesPreview);
   const [profilesError, setProfilesError] = useState(false);
   const handleFollow = async (clickedProfile) => {
+    if (!Number.isInteger(clickedProfile.owner_id) || clickedProfile.owner_id <= 0) return false;
     try {
-      const { data } = await axiosRes.post("/followers/", { followed: clickedProfile.id });
+      const { data } = await axiosRes.post("/followers/", { followed: clickedProfile.owner_id });
       setProfileData(prev => ({ ...prev, pageProfile: { results: prev.pageProfile.results.map(profile => followHelper(profile, clickedProfile, data.id)) }, popularProfiles: { ...prev.popularProfiles, results: prev.popularProfiles.results.map(profile => followHelper(profile, clickedProfile, data.id)) } }));
       return true;
     } catch (err) { return false; }

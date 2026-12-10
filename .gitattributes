@@ -1,0 +1,6 @@
+# Keep the audited dependency bytes stable on Windows and Linux checkouts.
+/package.json text eol=lf
+/package-lock.json text eol=lf
+/dependency-security/vite-candidate-package.json text eol=lf
+/dependency-security/vite-candidate-package-lock.json text eol=lf
+/dependency-security/vite-candidate.sha256 text eol=lf

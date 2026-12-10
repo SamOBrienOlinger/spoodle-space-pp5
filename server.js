@@ -4,6 +4,10 @@ const https = require("https");
 const path = require("path");
 
 const defaultBuildDirectory = path.join(__dirname, "build");
+const publicFrontendHosts = new Set([
+  "spoodle-space-pp5.herokuapp.com",
+  "spoodlespace.socialfabricsoftware.com",
+]);
 const contentTypes = {
   ".css": "text/css; charset=UTF-8",
   ".html": "text/html; charset=UTF-8",
@@ -53,6 +57,7 @@ function createServer({
   buildDirectory = defaultBuildDirectory,
   apiTarget = process.env.API_TARGET || "https://spoodlespace.herokuapp.com",
   proxyTimeout = 20000,
+  enforceHerokuHttps = Boolean(process.env.DYNO),
 } = {}) {
   const target = resolveTarget(apiTarget);
   const buildRoot = path.resolve(buildDirectory);
@@ -175,13 +180,35 @@ function createServer({
   }
 
   return http.createServer((request, response) => {
-    if (!request.url || !request.url.startsWith("/") || request.url.startsWith("//")) {
+    if (!request.url || !request.url.startsWith("/") || request.url.startsWith("//") || /[\\\s]/.test(request.url)) {
       sendError(response, 400, "Invalid request target.");
       return;
     }
     let requestUrl;
     try { requestUrl = new URL(request.url, "http://localhost"); }
     catch { sendError(response, 400, "Invalid request URL."); return; }
+    // Only Heroku's trusted router may supply the original connection scheme.
+    // Exact known hosts keep both redirects and origin validation independent
+    // of client-supplied forwarding headers or an injected Host value.
+    if (enforceHerokuHttps) {
+      const host = String(request.headers.host || "").toLowerCase();
+      const protocol = request.headers["x-forwarded-proto"];
+      if (!publicFrontendHosts.has(host) || !["http", "https"].includes(protocol)) {
+        request.resume();
+        sendError(response, 400, "Invalid public request routing.");
+        return;
+      }
+      if (protocol === "http") {
+        request.resume();
+        response.writeHead(308, {
+          Location: "https://" + host + requestUrl.pathname + requestUrl.search,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end();
+        return;
+      }
+    }
     if (requestUrl.pathname === "/api" || requestUrl.pathname.startsWith("/api/")) {
       proxyApiRequest(request, response, requestUrl);
     } else {

@@ -79,3 +79,87 @@ test("reject non-loopback HTTP or credential-bearing API targets", () => {
   assert.throws(() => createServer({ apiTarget: "http://example.test" }));
   assert.throws(() => createServer({ apiTarget: "https://user:password@example.test" }));
 });
+
+test("Heroku HTTP redirects only to exact public HTTPS hosts before serving or proxying", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "spoodle-https-"));
+  await fs.writeFile(path.join(root, "index.html"), "<html>live build fixture</html>");
+  let upstreamCalls = 0;
+  const backend = http.createServer((req, res) => {
+    upstreamCalls++;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end("{}");
+  });
+  const backendPort = await listen(backend);
+  const frontend = createServer({
+    buildDirectory: root,
+    apiTarget: "http://127.0.0.1:" + backendPort,
+    enforceHerokuHttps: true,
+  });
+  const port = await listen(frontend);
+  const probe = ({ host = "spoodle-space-pp5.herokuapp.com", protocol = "http", pathname = "/signin?from=%2Ffeed", method = "GET", headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const requestHeaders = { Host: host, ...headers };
+      if (protocol !== null) requestHeaders["X-Forwarded-Proto"] = protocol;
+      const req = http.request({ hostname: "127.0.0.1", port, path: pathname, method, headers: requestHeaders }, res => {
+        const chunks = [];
+        res.on("data", chunk => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  try {
+    for (const host of ["spoodle-space-pp5.herokuapp.com", "spoodlespace.socialfabricsoftware.com"]) {
+      const response = await probe({ host, headers: { "X-Forwarded-Host": "attacker.example" } });
+      assert.equal(response.status, 308);
+      assert.equal(response.headers.location, "https://" + host + "/signin?from=%2Ffeed");
+      assert.equal(response.headers["cache-control"], "no-store");
+    }
+    const login = await probe({ method: "POST", pathname: "/api/dj-rest-auth/login/", body: "synthetic-password=fixture" });
+    assert.equal(login.status, 308);
+    assert.equal(login.headers.location, "https://spoodle-space-pp5.herokuapp.com/api/dj-rest-auth/login/");
+    assert.equal(upstreamCalls, 0, "Plain HTTP credentials must not reach the API");
+    for (const host of ["attacker.example", "spoodle-space-pp5.herokuapp.com.attacker.example", "spoodle-space-pp5.herokuapp.com@attacker.example", "spoodle-space-pp5.herokuapp.com:80"]) {
+      const response = await probe({ host });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.location, undefined);
+    }
+    for (const protocol of [null, "", "https,http", "http,https", "ftp"]) {
+      const response = await probe({ protocol });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.location, undefined);
+    }
+    for (const pathname of ["//attacker.example/signin", "/\\attacker.example/signin"]) {
+      const response = await probe({ pathname });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.location, undefined);
+    }
+    const secure = await probe({ protocol: "https" });
+    assert.equal(secure.status, 200);
+    assert.equal(secure.headers.location, undefined, "Trusted HTTPS must not redirect in a loop");
+    assert.match(secure.body, /live build fixture/);
+    const secureApi = await probe({ protocol: "https", pathname: "/api/posts/" });
+    assert.equal(secureApi.status, 200);
+    assert.equal(upstreamCalls, 1);
+  } finally {
+    await close(frontend);
+    await close(backend);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("local development ignores untrusted forwarding scheme headers", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "spoodle-local-https-"));
+  await fs.writeFile(path.join(root, "index.html"), "<html>local fixture</html>");
+  const frontend = createServer({ buildDirectory: root, enforceHerokuHttps: false });
+  const origin = "http://127.0.0.1:" + await listen(frontend);
+  try {
+    const response = await fetch(origin + "/signin", { headers: { "X-Forwarded-Proto": "http" }, redirect: "manual" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("location"), null);
+  } finally {
+    await close(frontend);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

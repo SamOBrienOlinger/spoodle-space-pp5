@@ -1,11 +1,11 @@
 // Build only: no Vite development server, no runtime dependency on Vite.
 // Keep the original React 17 application, public template, and Node proxy.
-import { build, createLogger } from "vite";
+import { build, createLogger, normalizePath } from "vite";
 import { createRequire } from "node:module";
 import { transformAsync } from "@babel/core";
 import { mkdtempSync, cpSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
@@ -16,7 +16,7 @@ assert(/^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]*\/?$/.test(rawBase) &&
   !rawBase.split("/").some(part => part === "." || part === ".."), "PUBLIC_URL must be a local site path");
 const prefix = rawBase.replace(/\/+$/, "");
 const publicDir = mkdtempSync(join(tmpdir(), "spoodle-vite-public-"));
-const sourceDir = resolve(root, "src") + sep;
+const sourceDir = normalizePath(resolve(root, "src")) + "/";
 const apiOrigin = process.env.REACT_APP_API_ORIGIN || "";
 const preview = process.env.REACT_APP_PAGES_PREVIEW || "false";
 assert(["true","false"].includes(preview), "Invalid preview setting");
@@ -45,7 +45,7 @@ try {
       name:"spoodlespace-existing-jsx",
       enforce:"pre",
       async transform(code,id) {
-        const path = id.split("?")[0];
+        const path = normalizePath(id.split("?")[0]);
         if (!path.startsWith(sourceDir) || !/\.jsx?$/.test(path)) return null;
         const output = await transformAsync(code,{
           filename:path,babelrc:false,configFile:false,sourceMaps:true,

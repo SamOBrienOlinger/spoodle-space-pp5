@@ -3,6 +3,7 @@ import axios from "axios";
 import { Link, useHistory, useLocation, useParams } from "react-router-dom";
 import { useCurrentUser, useSetCurrentUser } from "../../contexts/CurrentUserContext";
 import { axiosReq, axiosRes } from "../../api/axiosDefaults";
+import { firstPartyPagePath } from "../../api/pagination";
 import { removeTokenTimestamp } from "../../utils/utils";
 import useResource from "../../hooks/useResource";
 import CommunityLayout from "../../components/CommunityLayout";
@@ -38,7 +39,10 @@ export default function ProfilePage() {
     setBusy(true); setActionError("");
     try {
       if (profile.data.following_id) await axiosRes.delete(`/followers/${profile.data.following_id}/`);
-      else await axiosRes.post("/followers/", { followed: profile.data.id });
+      else {
+        if (!Number.isInteger(profile.data.owner_id) || profile.data.owner_id <= 0) throw new Error("Profile owner unavailable");
+        await axiosRes.post("/followers/", { followed: profile.data.owner_id });
+      }
       profile.retry();
     } catch (_) { setActionError("Following didn’t update. Please try again."); }
     finally { setBusy(false); }
@@ -53,7 +57,7 @@ export default function ProfilePage() {
   const more = async () => {
     if (moreBusy) return;
     setMoreBusy(true); setMoreError(null);
-    try { const { data } = await axiosReq.get(posts.data.next, { timeout: 20000 }); if (!Array.isArray(data.results)) throw new Error("Invalid posts"); posts.setData(prev => ({ ...data, results: [...prev.results, ...data.results] })); }
+    try { const { data } = await axiosReq.get(firstPartyPagePath(posts.data.next), { timeout: 20000 }); if (!Array.isArray(data.results)) throw new Error("Invalid posts"); posts.setData(prev => ({ ...data, results: [...prev.results, ...data.results] })); }
     catch (error) { setMoreError(error); } finally { setMoreBusy(false); }
   };
   return <CommunityLayout>{profile.loading || profile.error ? <RequestState {...profile} subject="this profile" /> : profile.data && <>
