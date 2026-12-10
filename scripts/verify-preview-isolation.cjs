@@ -21,6 +21,9 @@ async function run() {
     const context = await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
     const page = await context.newPage();
     const forbidden = [];
+    const pageErrors = [];
+    page.on("pageerror",error=>{pageErrors.push(error.message);console.error("Preview page error: "+error.message);});
+    page.on("console",message=>{if(message.type()==="error") console.error("Preview console: "+message.text());});
     await context.route("**/*",route => {
       const request=route.request(), url=new URL(request.url());
       const api = /^\/(?:api(?:\/|$)|dj-rest-auth(?:\/|$))/.test(url.pathname) ||
@@ -49,6 +52,7 @@ async function run() {
     await page.getByRole("heading",{name:"Your local preview"}).waitFor();
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("spoodlespace:privacy:v1")).drafts),true);
     assert.deepEqual(forbidden, [], "Preview attempted API or external network access");
+    assert.deepEqual(pageErrors, [], "Unhandled preview browser errors");
     console.log("Static preview: disclosure, sample profile and local drafting passed; zero forbidden requests");
     await context.close();
   } finally { if(browser) await browser.close(); server.kill(); }
