@@ -1,21 +1,21 @@
 name: Install maintained Vite security candidate
-description: Resolve a Vite/Jest candidate from the reviewed CRA snapshot while keeping legacy manifests untouched in Git.
+description: Resolve the pinned Vite/Jest candidate plus the explicit browser EventEmitter compatibility dependency.
 runs:
   using: composite
   steps:
-    - name: Download previous audited candidate snapshot
+    - name: Download audited Vite snapshot
       uses: actions/download-artifact@v4
       with:
         name: candidate-dependency-resolution
-        run-id: 48596547441
+        run-id: 48599907279
         github-token: ${{ github.token }}
         path: ${{ runner.temp }}/spoodle-candidate
     - name: Resolve and install maintained build and test dependencies
       shell: bash
       run: |
         (cd "$RUNNER_TEMP/spoodle-candidate" && sha256sum --check <<'SUMS'
-        adaef27ff99ffe2d36cd9592b1d8dc2a37fe1447c0151328634851970c395a71  package.json
-        eadb34a068fdb2e3216a5a506cf4054d2bc8b5f42671987a50708e969c5069e7  package-lock.json
+        2c10e6cef1efb23c740388d5f1440046a5bede6edde3096a7295c8840d72e047  package.json
+        58e965d3fd56263a2ba362538a569998b72f09376e0494f3bba318acdb0ca165  package-lock.json
         SUMS
         )
         cp "$RUNNER_TEMP/spoodle-candidate/package-lock.json" .
@@ -23,7 +23,7 @@ runs:
         printf '24\n' > .nvmrc
         test "$(node --version)" = v24.22.3
         test "$(npm --version)" = 11.19.1
-        npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact jest@30 babel-jest@30 jest-environment-jsdom@30
+        npm install --package-lock-only --ignore-scripts --no-audit --no-fund
         node scripts/verify-vite-candidate-lock.cjs
         npm ci --no-audit --no-fund
         npm ls --depth=0
