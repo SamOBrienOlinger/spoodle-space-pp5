@@ -130,3 +130,29 @@ not a blanket npm audit force upgrade. Smoke-test their actual APIs, both
 builds and browser matrix. Do not force SVGO/css-select or webpack-dev-server
 major replacements into CRA's old configuration; remaining high findings
 must be tracked as a build-tool migration release blocker.
+
+## Audited, integrated security candidate snapshot
+
+Run 48596547441 completed the patched candidate install, four build-tool
+smoke tests, 40 component tests, both builds and the isolated static preview.
+Its audit returned 0 critical, 8 high, 48 moderate and 4 low (60 total).
+The separate high/critical release gate failed as intended. The modernized
+and locked integration jobs in run 48596547516 both passed, including
+the direct-backend CSRF/security gate. The candidate artifact's exact
+package-lock SHA256 matches the modernized integration artifact, with the
+patched Python lock and backend 930fa41. This commit pins that verified
+snapshot and removes resolution from subsequent CI runs.
+See dependency-security/verified-candidate.json for exact evidence.
+Artifact 16429366872 is scheduled to expire 10 March 2027 at 16:44 UTC;
+retain a copy and replace artifact retrieval with a repository-stored
+reviewed lock before release. Never silently resolve new versions if missing.
+
+The remaining eight high findings are @svgr/plugin-svgo, @svgr/webpack,
+css-select, nth-check, svgo, webpack-dev-middleware, webpack-dev-server,
+and react-scripts (a meta-vulnerability). They cluster in the legacy CRA
+toolchain; the static production server does not use webpack's dev server.
+The appropriate next step is a separate maintained build-tool migration
+with parity tests, not forcing incompatible major versions into CRA.
+The release gate remains red until remaining high/critical findings
+are remediated. No risk acceptance, merging, deployment, DNS or production
+database/credential changes are authorized by these results.
