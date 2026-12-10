@@ -181,3 +181,75 @@ test now waits for page network idle before navigation or cookie changes;
 it does not discard or waive page errors. The visual verification browser
 system install timeout is extended from 4 to 10 minutes based on the
 previous runner timeout. No application or authentication control is relaxed.
+
+## Final audited Vite lock and remaining moderate findings (10 December 2026)
+
+This section supersedes earlier CRA audit totals and artifact-expiry
+limitations. The successful Vite candidate audit 48602327757, artifact
+16430464458, and modernized integration 48602327752, artifact 16433150869,
+used identical frontend lock SHA-256:
+
+`622184facd6e70c8092759ed2da67f4ad53cf836a5f4898ce7c44e7d09772689`
+
+The actual 501,126-byte lock is archived in Git at
+`dependency-security/vite-candidate-package-lock.json`. Git blob SHA-1
+476e2e6bbe1ad14e4e9973ff3fb8f6b31c38ee97 matches the audited archive.
+The installer validates the committed SHA-256 manifest and runs npm ci,
+with no download-artifact or npm install resolution. A one-time CI archive
+job copied only the exact lock and checksum file to the existing draft
+branch; its contents:write permission and job were removed immediately.
+The legacy root manifest/lock remain unchanged as the regression control,
+not the intended release dependencies. Promote the reviewed candidate into
+the actual release manifests and update deploy/build workflows only with
+separate coordinated release approval. A lock stored in a candidate folder
+does not by itself modernize Heroku.
+
+### Moderate severity assessment
+
+The full candidate audit has 19 moderate package-level entries, zero
+critical/high/low. Every affected resolved lock node (26 path occurrences)
+has dev:true. The original audit includes three directly affected families
+and 16 propagated testing/instrumentation package entries:
+
+| Direct advisory family | Resolved dependency | Dependency path / review |
+|---|---|---|
+| Babel runtime-corejs3, GHSA-968p-4wvh-cqc8 | 7.15.4, fix floor 7.26.10 | Testing Library DOM 7.31.2 -> aria-query 4.2.2 -> Babel runtime; inefficient RegExp in transpiled named-group replace. Test a compatible 7.x patch, not a global override without tests. |
+| glob, GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g | 13.0.7 in Jest; 10.5.0 in test-exclude | Cancellation/traversal and ignore pattern limits. Newer 13.x still has other advisories in the report; evaluate supported patched versions or test framework migration. No untrusted file patterns in this CI configuration. |
+| minimatch, GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 | 10.2.6 and 9.0.9 | Jest glob and Babel coverage test-exclude. Advisory range extends to 11.0.7, so patching across majors may break tooling; review supported parent updates and filesystem-pattern regressions. |
+
+The propagated findings cover @jest/core, @jest/expect, @jest/globals,
+@jest/reporters, @jest/transform, babel-jest, babel-plugin-istanbul,
+jest, jest-circus, jest-cli, jest-config, jest-resolve-dependencies,
+jest-runner, jest-runtime, jest-snapshot and test-exclude. npm's proposed
+Jest/babel-jest downgrades must not be accepted blindly. No vulnerability
+was suppressed or removed from the audit. Restrict CI to trusted inputs,
+run tests in disposable runners, never expose dev servers, keep test
+dependencies out of runtime, and continue auditing the entire lock.
+A separate npm audit --omit=dev report verifies the runtime-only graph;
+that is supplemental, not a substitute for the full audit. This review
+does not authorize accepting the remaining risk or deploying.
+
+### Infrastructure verification boundary
+
+CI passed actual isolated PostgreSQL and temporary media tests, not hosted
+database or Cloudinary credentials. There is no confirmed separate staging
+Heroku app pair, database, or Cloudinary test account in the release evidence.
+The legacy public hosts are NOT staging. The read-only public TLS diagnostic
+job checks HTTPS/HTTP status, JSON shape, static HTML and a known public
+Cloudinary image without recording response bodies or using credentials.
+A public CDN response is not an authenticated Cloudinary Admin API ping.
+
+Before release, use authenticated access to the actual dedicated staging
+frontend and backend apps. Inspect Heroku app names, stack, releases, dynos
+and add-ons (no config values). Confirm the database and Cloudinary test
+account are separate from production before running commands. In an
+authorized staging backend one-off dyno on the candidate release:
+`python manage.py production_readiness --check-cloudinary --settings=spoodle_space.modernization_settings`.
+This command performs SELECT 1, reads migration state, checks secure
+cookie/storage configuration, and makes a read-only authenticated
+Cloudinary API ping. Do not run migration or uploads against production.
+Check staging HTTPS TLS certificate, same-origin /api JSON, no shared
+caching of account responses, and real test-account authentication on
+Chromium, Firefox and WebKit. Establish the exact staging URLs and access
+first; no staging deployment, production configuration or DNS changes are
+authorized here.
