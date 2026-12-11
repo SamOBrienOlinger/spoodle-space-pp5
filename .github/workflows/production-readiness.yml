@@ -115,6 +115,8 @@ jobs:
             a.page.on("pageerror",error=>pageErrors.push(error.name||"Error"));
             await navigate(a,"/signin");
             await a.page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();
+            const privacy=a.page.getByRole("region",{name:"Your cookie and privacy choices"});
+            if(await privacy.isVisible())await privacy.getByRole("button",{name:"Reject optional",exact:true}).click();
             await a.page.locator('input[name="username"]').fill(a.name);
             await a.page.locator('input[name="password"]').fill(a.password);
             const login=await uiWrite(a,"POST","/api/dj-rest-auth/login/",()=>a.page.getByRole("button",{name:"Sign in",exact:true}).click());
