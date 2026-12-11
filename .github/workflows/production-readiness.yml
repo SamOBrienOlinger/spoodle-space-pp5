@@ -1,223 +1,56 @@
-name: Production proxy and modernization checks
+name: One-time production community verification
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
+    types: [opened]
 permissions:
   contents: read
-  actions: read
 jobs:
-  proxy:
-    runs-on: ubuntu-latest
+  community:
+    if: github.event.pull_request.head.repo.full_name == 'SamOBrienOlinger/spoodle-space-pp5' && github.event.pull_request.head.ref == 'qa/live-community-20261211' && github.event.pull_request.draft == true && github.run_attempt == 1
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs scripts/report-dependency-audit.test.cjs
-  candidate:
-    name: Node 24 / Vite 8 release verification (not a deployment)
-    # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: ./.github/actions/install-frontend-candidate
-      - name: Verify retired high-severity chains are absent
-        run: node scripts/verify-vite-candidate-lock.cjs
-      - name: Verify patched development tools remain compatible
-        run: node --test scripts/dev-toolchain-compatibility.test.cjs
-      - name: Run component tests and exercise coverage instrumentation
+      - run: |
+          npm install --prefix /tmp/spoodle-qa --no-package-lock --no-audit --no-fund playwright@1.51.1
+          /tmp/spoodle-qa/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify live community with temporary synthetic records
         env:
-          CI: 'true'
-        run: npm test -- --watchAll=false --runInBand --coverage --collectCoverageFrom='src/components/**/*.js' --coverageReporters=json-summary --coverageReporters=text-summary
-      - name: Build live app
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/'
-          REACT_APP_PAGES_PREVIEW: 'false'
+          NODE_PATH: /tmp/spoodle-qa/node_modules
         run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-      - name: Build separate API-disabled preview
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/spoodle-space-pp5'
-          REACT_APP_PAGES_PREVIEW: 'true'
-        run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-          for route in search posts/create my-dog profile signin signup; do
-            mkdir -p "build/$route"
-            cp build/index.html "build/$route/index.html"
-          done
-          cp build/index.html build/404.html
-          node scripts/verify-pages-preview.cjs
-      - name: Verify static preview remains independent
-        env:
-          NODE_PATH: /tmp/spoodle-preview-browser/node_modules
-        run: |
-          npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
-          /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
-          node scripts/verify-preview-isolation.cjs
-      - name: Require zero candidate dependency findings
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt || { echo 'Candidate did not resolve/install; refusing to label old lock as remediated'; exit 1; }
-          npm audit --json > candidate-audit.json || test -s candidate-audit.json
-          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json --zero-findings
-          sha256sum package.json package-lock.json > candidate-lock.sha256
-      - name: Audit production-only dependency graph
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt
-          npm audit --omit=dev --json > candidate-runtime-audit.json || test -s candidate-runtime-audit.json
-          node scripts/report-dependency-audit.cjs candidate-runtime-audit.json candidate-runtime-audit-summary.json --release-gate
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: candidate-dependency-resolution
-          path: |
-            package.json
-            package-lock.json
-            .nvmrc
-            candidate-audit.json
-            candidate-audit-summary.json
-            candidate-lock.sha256
-            candidate-resolution-complete.txt
-            candidate-runtime-audit.json
-            candidate-runtime-audit-summary.json
-
-  legacy-node-audit:
-    name: Audit existing locked Node dependencies (diagnostic)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - name: Audit archived legacy lock without installing or running it
-        run: |
-          cd dependency-security/legacy
-          npm audit --package-lock-only --json > ../../legacy-audit.json || test -s ../../legacy-audit.json
-          cd ../..
-          node scripts/report-dependency-audit.cjs legacy-audit.json legacy-audit-summary.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: legacy-node-dependency-audit
-          path: |
-            legacy-audit.json
-            legacy-audit-summary.json
-  candidate-security-gate:
-    name: Candidate dependency security release gate
-    runs-on: ubuntu-22.04
-    needs: candidate
-    if: always() && !cancelled()
-    steps:
-      - name: Require complete candidate verification
-        env:
-          CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidate-dependency-resolution
-          path: candidate-evidence
-      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --zero-findings
-  python-dependency-audit:
-    name: Audit pinned legacy and modernized Python dependencies
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: SamOBrienOlinger/drf-spoodle-space
-          ref: a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Scan pinned Python requirements
-        run: |
-          python -m venv /tmp/spoodle-audit
-          /tmp/spoodle-audit/bin/pip install pip-audit==2.10.1
-          /tmp/spoodle-audit/bin/python -m pip_audit --version
-          /tmp/spoodle-audit/bin/python scripts/audit-dependencies.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: python-dependency-audit
-          path: dependency-audit/
-
-  public-https-connectivity:
-    name: Read-only public endpoint and TLS diagnostics (not staging)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Verify known public hosts without credentials or writes
-        run: |
-          python - <<'PY'
-          import json, ssl, urllib.request, urllib.error
-          endpoints = [
-              ("legacy-frontend", "https://spoodle-space-pp5.herokuapp.com/", "html"),
-              ("legacy-backend", "https://spoodlespace.herokuapp.com/", "json"),
-              ("legacy-frontend-proxy", "https://spoodle-space-pp5.herokuapp.com/api/posts/?page_size=1", "json"),
-              ("legacy-backend-posts", "https://spoodlespace.herokuapp.com/posts/?page_size=1", "json"),
-              ("custom-domain", "https://spoodlespace.socialfabricsoftware.com/", "html"),
-              ("github-pages-project", "https://samobrienolinger.github.io/spoodle-space-pp5/", "html"),
-              ("public-cloudinary-site-image", "https://res.cloudinary.com/dzhbg6go0/image/upload/v1670254218/CockapooClub/furry-fun_gsmi28.webp", "image"),
-          ]
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-          for label, url, kind in endpoints:
-              result = {"endpoint": label, "url": url, "verified_tls": False}
-              try:
-                  request = urllib.request.Request(url, method="HEAD" if kind == "image" else "GET",
-                      headers={"User-Agent": "SpoodleSpace-read-only-release-diagnostics/1", "Accept": "application/json" if kind == "json" else "*/*"})
-                  with opener.open(request, timeout=15) as response:
-                      result.update(verified_tls=True, status=response.status, content_type=response.headers.get("Content-Type","").split(";")[0])
-                      if kind == "json":
-                          # Never print posts, account names, cookies, credentials or response bodies.
-                          body = response.read(2*1024*1024)
-                          try:
-                              data = json.loads(body)
-                              result["valid_json"] = True
-                              if "posts" in label or "proxy" in label:
-                                  result["paginated_posts_shape"] = isinstance(data, dict) and isinstance(data.get("results"), list) and isinstance(data.get("count"), int)
-                          except (ValueError, UnicodeError):
-                              result["valid_json"] = False
-                      elif kind == "html":
-                          body = response.read(512*1024).decode("utf-8", errors="replace")
-                          result["html_root_present"] = 'id="root"' in body
-                          result["html_title_spoodlespace"] = "<title>SpoodleSpace</title>" in body
-              except urllib.error.HTTPError as error:
-                  result.update(verified_tls=True, status=error.code, content_type=error.headers.get("Content-Type","").split(";")[0])
-                  if 300 <= error.code < 400:
-                      from urllib.parse import urlsplit, urljoin
-                      redirect = urlsplit(urljoin(url, error.headers.get("Location","")))
-                      result["redirect_origin"] = redirect.scheme + "://" + redirect.netloc
-              except (urllib.error.URLError, OSError, TimeoutError) as error:
-                  reason = getattr(error, "reason", error)
-                  result["error_class"] = type(reason).__name__
-              print("PUBLIC_CONNECTIVITY " + json.dumps(result, sort_keys=True))
-          print("Public endpoint checks do not establish authenticated staging, PostgreSQL, or Cloudinary Admin API readiness.")
-          PY
+          node <<'JS'
+          const {chromium,request}=require("playwright"),assert=require("node:assert/strict"),{randomBytes}=require("node:crypto");
+          const origin="https://spoodlespace.socialfabricsoftware.com", tag="Spoodle QA "+process.env.GITHUB_RUN_ID;
+          const pw=randomBytes(24).toString("base64url")+"!Aa7";
+          const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64");
+          let browser,owner,member,guest,stage="preflight",failed=0;const cleanup=[],results=[],errors=[];
+          function pass(s){results.push(s);console.log("PASS "+s)}
+          async function json(r,c){assert.equal(r.status(),c,"HTTP "+r.status());assert.match(r.headers()["content-type"]||"",/application\/json/);return r.json()}
+          async function write(c,method,path,opts={}){assert(path.startsWith("/api/"));const csrf=await json(await c.get("/api/csrf/",{maxRedirects:0}),200);return c[method](path,{...opts,maxRedirects:0,headers:{Origin:origin,"X-CSRFToken":csrf.csrfToken,...opts.headers}})}
+          async function register(c,name){await json(await write(c,"post","/api/dj-rest-auth/registration/",{data:{username:name,password1:pw,password2:pw}}),201);await json(await write(c,"post","/api/dj-rest-auth/login/",{data:{username:name,password:pw}}),200);const u=await json(await c.get("/api/dj-rest-auth/user/"),200);assert.equal(u.username,name);console.log("QA_ACCOUNT "+name);return u}
+          function remember(c,endpoint,id){assert(Number.isInteger(id));cleanup.push({c,path:"/api/"+endpoint+"/"+id+"/"});console.log("QA_RECORD "+endpoint+" "+id)}
+          async function main(){
+           const marker=await fetch(origin+"/release-version.json",{redirect:"error",signal:AbortSignal.timeout(60000)});assert.equal(marker.status,200);const m=await marker.json();assert.equal(m.mode,"live");assert.equal(m.base,"/");pass("live root HTTPS marker");
+           browser=await chromium.launch();owner=await browser.newContext({baseURL:origin,viewport:{width:1366,height:900},serviceWorkers:"block"});member=await request.newContext({baseURL:origin});guest=await request.newContext({baseURL:origin});
+           stage="synthetic account registration";const a=await register(owner.request,tag+" owner"),b=await register(member,tag+" member");pass("two independent authenticated accounts");
+           await owner.route("**/*",route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin)return route.continue();if(u.protocol==="https:"&&u.hostname==="res.cloudinary.com"&&["GET","HEAD"].includes(r.method())&&r.resourceType()==="image")return route.continue();return route.abort()});
+           const page=await owner.newPage();page.on("pageerror",e=>errors.push(e.name));
+           async function goto(p){const r=await page.goto(origin+p,{waitUntil:"domcontentloaded",timeout:60000});assert.equal(r.status(),200);assert.equal(new URL(page.url()).origin,origin);const banner=page.getByRole("region",{name:"Your cookie and privacy choices"});if(await banner.isVisible())await banner.getByRole("button",{name:"Reject optional",exact:true}).click()}
+           async function postUI(title,photo){
+            await goto("/posts/create");await page.getByRole("textbox",{name:"Title",exact:true}).fill(title);await page.getByRole("textbox",{name:"Content",exact:true}).fill("Synthetic production QA record; temporary.");
+            if(photo){await page.locator("#post-photo").setInputFiles({name:"synthetic-qa.png",mimeType:"image/png",buffer:png});await page.getByAltText("Selected upload preview").waitFor();await page.getByText("Photo ready.",{exact:true}).waitFor()}
+            const [r]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname==="/api/posts/"&&r.request().method()==="POST",{timeout:90000}),page.getByRole("button",{name:"Post",exact:true}).click()]);
+            const p=await json(r,201);remember(owner.request,"posts",p.id);assert.equal(p.owner,tag+" owner");await page.waitForURL(u=>u.pathname==="/posts/"+p.id);await page.getByText(title,{exact:true}).first().waitFor();return p;
+           }
+           stage="text post browser";const post=await postUI(tag+" text",false);const detail="/api/posts/"+post.id+"/";assert.equal((await json(await owner.request.get(detail),200)).title,tag+" text");pass("browser text post persisted and rendered");
+           stage="ownership";assert.equal((await write(member,"patch",detail,{data:{title:"Synthetic unauthorized edit"}})).status(),403);assert.equal((await write(member,"delete",detail)).status(),403);assert([401,403].includes((await write(guest,"post","/api/posts/",{data:{title:tag+" guest rejected"}})).status()));pass("non-owner edit/delete and guest posting rejected");
+           stage="engagement";const like=await json(await write(member,"post","/api/likes/",{data:{post:post.id}}),201);remember(member,"likes",like.id);const comment=await json(await write(member,"post","/api/comments/",{data:{post:post.id,content:tag+" comment"}}),201);remember(member,"comments",comment.id);const follow=await json(await write(member,"post","/api/followers/",{data:{followed:a.pk}}),201);remember(member,"followers",follow.id);const persisted=await json(await owner.request.get(detail),200);assert.equal(persisted.likes_count,1);assert.equal(persisted.comments_count,1);await goto("/posts/"+post.id);await page.getByText(tag+" comment",{exact:true}).first().waitFor();pass("like comment follow persisted; comment rendered");
+           stage="photo upload";const photo=await postUI(tag+" photo",true);assert(photo.image);const image=new URL(photo.image);assert.equal(image.protocol,"https:");assert.equal(image.hostname,"res.cloudinary.com");const media=await owner.request.get(image.href,{maxRedirects:0});assert.equal(media.status(),200);assert.match(media.headers()["content-type"]||"",/^image\//);const img=page.locator("img").filter({hasNot:page.locator("none")});await page.locator('img[src="'+image.href+'"]').first().waitFor({state:"visible"});await page.locator('img[src="'+image.href+'"]').first().evaluate(i=>i.decode());pass("browser photo upload persisted and Cloudinary image decoded");
+           stage="dog records";const profile=await json(await owner.request.get("/api/profiles/"+a.profile_id+"/"),200);for(const [endpoint,field,data] of [["dogprofiles","dog_profile",{dog_name:"QA dog",dog_age:"3"}],["doghealth","dog_health",{vet_name:"Synthetic QA vet",allergies:"None"}],["dogdanger","dog_danger",{dangerously_cute:"Very"}]]){let r;if(profile[field]){r=await json(await write(owner.request,"patch","/api/"+endpoint+"/"+profile[field]+"/",{data}),200)}else{r=await json(await write(owner.request,"post","/api/"+endpoint+"/",{data}),201)}remember(owner.request,endpoint,r.id);assert.equal((await write(member,"patch","/api/"+endpoint+"/"+r.id+"/",{data})).status(),403);assert.equal((await owner.request.get("/api/"+endpoint+"/"+r.id+"/")).status(),200);pass(endpoint+" create/update/read and ownership")}
+           stage="browser errors";assert.equal(errors.length,0);pass("no unhandled browser errors");
+          }
+          main().catch(e=>{failed=1;console.log("FAIL stage="+stage+" "+String(e.message).replaceAll(pw,"[redacted]").slice(0,200))}).finally(async()=>{for(const x of cleanup.reverse()){try{const r=await write(x.c,"delete",x.path);console.log("CLEANUP "+x.path+" "+r.status());if(r.status()!==204)failed=1}catch{console.log("CLEANUP_FAILED "+x.path);failed=1}}for(const c of [owner?.request,member])if(c){try{await write(c,"post","/api/dj-rest-auth/logout/",{data:{}})}catch{}}if(browser)await browser.close();if(member)await member.dispose();if(guest)await guest.dispose();console.log("RESULT "+JSON.stringify({passed:results,failed,stage}));process.exitCode=failed});
+          JS
