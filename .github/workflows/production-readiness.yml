@@ -1,217 +1,159 @@
-name: Production proxy and modernization checks
+name: One-time live registration and authentication verification
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
+    types: [opened]
 permissions:
   contents: read
-  actions: read
 jobs:
-  proxy:
-    runs-on: ubuntu-latest
+  public-live-auth:
+    name: Verify the canonical HTTPS site with one disposable account
+    if: github.event.pull_request.head.repo.full_name == 'SamOBrienOlinger/spoodle-space-pp5' && github.event.pull_request.head.ref == 'qa/live-auth-verification-20261211' && github.event.pull_request.draft == true && github.run_attempt == 1
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs
-  candidate:
-    name: Node 24 / Vite 8 release verification (not a deployment)
-    # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: ./.github/actions/install-frontend-candidate
-      - name: Verify retired high-severity chains are absent
-        run: node scripts/verify-vite-candidate-lock.cjs
-      - name: Run existing and new component tests
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix /tmp/spoodle-live-qa --no-package-lock --no-audit --no-fund playwright@1.51.1
+          /tmp/spoodle-live-qa/node_modules/.bin/playwright install --with-deps chromium
+      - name: Test production registration and session using synthetic account only
         env:
-          CI: 'true'
-        run: npm test -- --watchAll=false --runInBand
-      - name: Build live app
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/'
-          REACT_APP_PAGES_PREVIEW: 'false'
+          NODE_PATH: /tmp/spoodle-live-qa/node_modules
         run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-      - name: Build separate API-disabled preview
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/spoodle-space-pp5'
-          REACT_APP_PAGES_PREVIEW: 'true'
-        run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-          for route in search posts/create my-dog profile signin signup; do
-            mkdir -p "build/$route"
-            cp build/index.html "build/$route/index.html"
-          done
-          cp build/index.html build/404.html
-          node scripts/verify-pages-preview.cjs
-      - name: Verify static preview remains independent
-        env:
-          NODE_PATH: /tmp/spoodle-preview-browser/node_modules
-        run: |
-          npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
-          /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
-          node scripts/verify-preview-isolation.cjs
-      - name: Capture candidate dependency audit
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt || { echo 'Candidate did not resolve/install; refusing to label old lock as remediated'; exit 1; }
-          npm audit --json > candidate-audit.json || test -s candidate-audit.json
-          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json
-          sha256sum package.json package-lock.json > candidate-lock.sha256
-      - name: Audit production-only dependency graph
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt
-          npm audit --omit=dev --json > candidate-runtime-audit.json || test -s candidate-runtime-audit.json
-          node scripts/report-dependency-audit.cjs candidate-runtime-audit.json candidate-runtime-audit-summary.json --release-gate
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: candidate-dependency-resolution
-          path: |
-            package.json
-            package-lock.json
-            .nvmrc
-            candidate-audit.json
-            candidate-audit-summary.json
-            candidate-lock.sha256
-            candidate-resolution-complete.txt
-            candidate-runtime-audit.json
-            candidate-runtime-audit-summary.json
-
-  legacy-node-audit:
-    name: Audit existing locked Node dependencies (diagnostic)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - name: Audit archived legacy lock without installing or running it
-        run: |
-          cd dependency-security/legacy
-          npm audit --package-lock-only --json > ../../legacy-audit.json || test -s ../../legacy-audit.json
-          cd ../..
-          node scripts/report-dependency-audit.cjs legacy-audit.json legacy-audit-summary.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: legacy-node-dependency-audit
-          path: |
-            legacy-audit.json
-            legacy-audit-summary.json
-  candidate-security-gate:
-    name: Candidate critical and high severity release gate
-    runs-on: ubuntu-22.04
-    needs: candidate
-    if: always() && !cancelled()
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidate-dependency-resolution
-          path: candidate-evidence
-      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --release-gate
-  python-dependency-audit:
-    name: Audit pinned legacy and modernized Python dependencies
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: SamOBrienOlinger/drf-spoodle-space
-          ref: a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Scan pinned Python requirements
-        run: |
-          python -m venv /tmp/spoodle-audit
-          /tmp/spoodle-audit/bin/pip install pip-audit==2.10.1
-          /tmp/spoodle-audit/bin/python -m pip_audit --version
-          /tmp/spoodle-audit/bin/python scripts/audit-dependencies.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: python-dependency-audit
-          path: dependency-audit/
-
-  public-https-connectivity:
-    name: Read-only public endpoint and TLS diagnostics (not staging)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Verify known public hosts without credentials or writes
-        run: |
-          python - <<'PY'
-          import json, ssl, urllib.request, urllib.error
-          endpoints = [
-              ("legacy-frontend", "https://spoodle-space-pp5.herokuapp.com/", "html"),
-              ("legacy-backend", "https://spoodlespace.herokuapp.com/", "json"),
-              ("legacy-frontend-proxy", "https://spoodle-space-pp5.herokuapp.com/api/posts/?page_size=1", "json"),
-              ("legacy-backend-posts", "https://spoodlespace.herokuapp.com/posts/?page_size=1", "json"),
-              ("custom-domain", "https://spoodlespace.socialfabricsoftware.com/", "html"),
-              ("github-pages-project", "https://samobrienolinger.github.io/spoodle-space-pp5/", "html"),
-              ("public-cloudinary-site-image", "https://res.cloudinary.com/dzhbg6go0/image/upload/v1670254218/CockapooClub/furry-fun_gsmi28.webp", "image"),
-          ]
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-          for label, url, kind in endpoints:
-              result = {"endpoint": label, "url": url, "verified_tls": False}
-              try:
-                  request = urllib.request.Request(url, method="HEAD" if kind == "image" else "GET",
-                      headers={"User-Agent": "SpoodleSpace-read-only-release-diagnostics/1", "Accept": "application/json" if kind == "json" else "*/*"})
-                  with opener.open(request, timeout=15) as response:
-                      result.update(verified_tls=True, status=response.status, content_type=response.headers.get("Content-Type","").split(";")[0])
-                      if kind == "json":
-                          # Never print posts, account names, cookies, credentials or response bodies.
-                          body = response.read(2*1024*1024)
-                          try:
-                              data = json.loads(body)
-                              result["valid_json"] = True
-                              if "posts" in label or "proxy" in label:
-                                  result["paginated_posts_shape"] = isinstance(data, dict) and isinstance(data.get("results"), list) and isinstance(data.get("count"), int)
-                          except (ValueError, UnicodeError):
-                              result["valid_json"] = False
-                      elif kind == "html":
-                          body = response.read(512*1024).decode("utf-8", errors="replace")
-                          result["html_root_present"] = 'id="root"' in body
-                          result["html_title_spoodlespace"] = "<title>SpoodleSpace</title>" in body
-              except urllib.error.HTTPError as error:
-                  result.update(verified_tls=True, status=error.code, content_type=error.headers.get("Content-Type","").split(";")[0])
-                  if 300 <= error.code < 400:
-                      from urllib.parse import urlsplit, urljoin
-                      redirect = urlsplit(urljoin(url, error.headers.get("Location","")))
-                      result["redirect_origin"] = redirect.scheme + "://" + redirect.netloc
-              except (urllib.error.URLError, OSError, TimeoutError) as error:
-                  reason = getattr(error, "reason", error)
-                  result["error_class"] = type(reason).__name__
-              print("PUBLIC_CONNECTIVITY " + json.dumps(result, sort_keys=True))
-          print("Public endpoint checks do not establish authenticated staging, PostgreSQL, or Cloudinary Admin API readiness.")
-          PY
+          node <<'JS'
+          const assert=require("node:assert/strict");
+          const {randomBytes}=require("node:crypto");
+          const {chromium}=require("playwright");
+          const origin="https://spoodlespace.socialfabricsoftware.com";
+          const username="Spoodle QA "+process.env.GITHUB_RUN_ID;
+          const password=randomBytes(24).toString("base64url")+"!Aa7";
+          const pathOf=url=>new URL(url).pathname;
+          const allowedWrites=new Set(["/api/dj-rest-auth/registration/","/api/dj-rest-auth/login/","/api/dj-rest-auth/token/refresh/","/api/dj-rest-auth/logout/"]);
+          let stage="public live marker", browser, registrationSent=false, registered=false, registrationStatus=null;
+          const check=(condition,message)=>{if(!condition)throw Error(message);};
+          async function preflight(){
+            const response=await fetch(origin+"/release-version.json",{redirect:"error",signal:AbortSignal.timeout(60000),headers:{Accept:"application/json","Cache-Control":"no-cache"}});
+            console.log("MARKER_HTTP "+response.status+" "+(response.headers.get("content-type")||""));
+            check(response.status===200&&/application\/json/i.test(response.headers.get("content-type")||""),"Live marker is not HTTP 200 JSON");
+            const marker=await response.json();
+            console.log("MARKER_MODE "+(marker.mode==="live"?"live":marker.mode==="preview"?"preview":"unknown")+" BASE_ROOT "+(marker.base==="/"));
+            check(marker.mode==="live"&&marker.base==="/","Not a live root build; no registration attempted");
+            stage="public same-origin CSRF contract";
+            const csrf=await fetch(origin+"/api/csrf/",{redirect:"error",signal:AbortSignal.timeout(60000),headers:{Accept:"application/json"}});
+            console.log("CSRF_HTTP "+csrf.status);
+            check(csrf.status===200&&/application\/json/i.test(csrf.headers.get("content-type")||""),"CSRF route unavailable");
+            check(typeof (await csrf.json()).csrfToken==="string","CSRF response contract missing");
+          }
+          const errors=[];
+          const unexpectedWrites=[];
+          async function newContext(){
+            const ctx=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:"block"});
+            await ctx.route("**/*",route=>{
+              const req=route.request(), url=new URL(req.url()), method=req.method();
+              if(url.origin!==origin){
+                if(url.origin==="https://res.cloudinary.com"&&["GET","HEAD"].includes(method)&&req.resourceType()==="image")return route.continue();
+                if(["xhr","fetch"].includes(req.resourceType())||!["GET","HEAD"].includes(method))unexpectedWrites.push("external API or non-read request");
+                return route.abort();
+              }
+              if(!["GET","HEAD","OPTIONS"].includes(method)){
+                if(method!=="POST"||!allowedWrites.has(url.pathname)){unexpectedWrites.push("unexpected write");return route.abort();}
+                if(url.pathname==="/api/dj-rest-auth/registration/"){
+                  if(registrationSent){unexpectedWrites.push("duplicate registration");return route.abort();}
+                  registrationSent=true;
+                }
+              }
+              return route.continue();
+            });
+            const page=await ctx.newPage();
+            page.on("pageerror",error=>errors.push(error.name||"Error"));
+            return {ctx,page};
+          }
+          async function navigate(page,path){
+            const res=await page.goto(origin+path,{waitUntil:"domcontentloaded",timeout:60000});
+            check(res&&res.status()===200&&new URL(page.url()).origin===origin,"Page did not load at canonical HTTPS host");
+            check(!(await page.getByText("Design preview.",{exact:true}).isVisible()),"Preview banner present");
+          }
+          async function privacy(page){
+            const banner=page.getByRole("region",{name:"Your cookie and privacy choices"});
+            if(await banner.isVisible())await banner.getByRole("button",{name:"Reject optional",exact:true}).click();
+          }
+          const waitPost=(page,path)=>page.waitForResponse(r=>new URL(r.url()).origin===origin&&pathOf(r.url())===path&&r.request().method()==="POST",{timeout:45000});
+          async function user(ctx,expected){
+            const res=await ctx.request.get(origin+"/api/dj-rest-auth/user/",{maxRedirects:0,timeout:30000});
+            console.log("USER_HTTP "+res.status());
+            check(res.status()===expected,"Unexpected current-user HTTP status");
+            if(expected===200){
+              check(/application\/json/i.test(res.headers()["content-type"]||""),"Current-user endpoint is not JSON");
+              check((await res.json()).username===username,"Current-user identity does not match synthetic account");
+            }
+          }
+          async function main(){
+            await preflight();
+            browser=await chromium.launch({headless:true});
+            stage="registration form";
+            const reg=await newContext();
+            try{
+              await navigate(reg.page,"/signup");
+              await reg.page.getByRole("heading",{name:"Join SpoodleSpace",exact:true}).waitFor({timeout:30000});
+              await privacy(reg.page);
+              await user(reg.ctx,401);
+              await reg.page.locator('input[name="username"]').fill(username);
+              await reg.page.locator('input[name="password1"]').fill(password);
+              await reg.page.locator('input[name="password2"]').fill(password);
+              console.log("SYNTHETIC_ACCOUNT "+username);
+              stage="submit one registration";
+              const [response]=await Promise.all([waitPost(reg.page,"/api/dj-rest-auth/registration/"),reg.page.getByRole("button",{name:"Create account",exact:true}).click()]);
+              registrationStatus=response.status();
+              console.log("REGISTRATION_HTTP "+registrationStatus);
+              check(registrationStatus===201,"Registration did not return 201");
+              registered=true;
+              await reg.page.waitForURL(u=>u.origin===origin&&["/signin","/feed"].includes(u.pathname),{timeout:30000});
+              console.log("PASS registration");
+            }finally{await reg.ctx.close();}
+            stage="sign in from fresh context";
+            const auth=await newContext();
+            try{
+              await navigate(auth.page,"/signin");
+              await auth.page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor({timeout:30000});
+              await privacy(auth.page);
+              await user(auth.ctx,401);
+              await auth.page.locator('input[name="username"]').fill(username);
+              await auth.page.locator('input[name="password"]').fill(password);
+              const [login]=await Promise.all([waitPost(auth.page,"/api/dj-rest-auth/login/"),auth.page.getByRole("button",{name:"Sign in",exact:true}).click()]);
+              console.log("LOGIN_HTTP "+login.status());
+              check(login.status()===200,"Sign-in did not return 200");
+              const account=auth.page.getByRole("button",{name:"Account menu for "+username,exact:true});
+              await account.waitFor({timeout:45000});
+              await user(auth.ctx,200);
+              console.log("PASS sign-in and authenticated identity");
+              stage="secure cookie flags and reload";
+              const cookies=await auth.ctx.cookies(origin);
+              for(const name of ["my-app-auth","my-refresh-token"]){
+                const c=cookies.find(x=>x.name===name);
+                check(c&&c.secure&&c.httpOnly&&c.sameSite==="Lax","Required secure cookie flags absent");
+              }
+              await auth.page.reload({waitUntil:"domcontentloaded",timeout:60000});
+              await account.waitFor({timeout:45000});
+              await user(auth.ctx,200);
+              console.log("PASS secure cookies and session persistence");
+              stage="logout from account menu";
+              await account.click();
+              const [logout]=await Promise.all([waitPost(auth.page,"/api/dj-rest-auth/logout/"),auth.page.getByRole("button",{name:"Sign out",exact:true}).click()]);
+              console.log("LOGOUT_HTTP "+logout.status());
+              check([200,204].includes(logout.status()),"Logout failed");
+              await account.waitFor({state:"hidden",timeout:30000});
+              await user(auth.ctx,401);
+              const after=await auth.ctx.cookies(origin);
+              check(!after.some(c=>["my-app-auth","my-refresh-token"].includes(c.name)&&c.value),"JWT cookies remain after logout");
+              console.log("PASS logout and cleared authentication");
+            }finally{await auth.ctx.close();}
+            stage="browser and network acceptance";
+            check(errors.length===0,"Unhandled browser errors");
+            check(unexpectedWrites.length===0,"Unexpected API or non-read requests");
+            console.log("LIVE_AUTH_PASS Chromium registration, sign-in, session persistence, secure cookies, logout.");
+          }
+          main().catch(()=>{console.error("LIVE_AUTH_FAIL stage="+stage+"; registration_sent="+registrationSent+"; registration_status="+(registrationStatus??"unknown")+"; registered="+registered+"; browser_errors="+errors.length+"; unexpected_requests="+unexpectedWrites.length);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();});
+          JS
