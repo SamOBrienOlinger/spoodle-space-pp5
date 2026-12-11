@@ -113,6 +113,26 @@ function createServer({
       headers,
     }, (upstreamResponse) => {
       const responseHeaders = filteredHeaders(upstreamResponse.headers);
+      if (upstreamResponse.statusCode >= 300 && upstreamResponse.statusCode < 400 &&
+          responseHeaders.location !== undefined) {
+        // Django's slash redirects address the backend root. Keep the browser
+        // on the first-party API path, including for relative/absolute targets.
+        // Reject foreign redirects rather than replaying credentials or a 307
+        // request body to a destination outside the configured API.
+        try {
+          const location = responseHeaders.location;
+          if (typeof location !== "string" || /[\s\\]/.test(location)) throw new Error("Invalid redirect");
+          const redirect = new URL(location, new URL(targetPath, target));
+          if (redirect.origin !== target.origin || redirect.username || redirect.password) {
+            throw new Error("Unexpected redirect origin");
+          }
+          responseHeaders.location = "/api" + redirect.pathname + redirect.search + redirect.hash;
+        } catch {
+          upstreamResponse.resume();
+          sendError(response, 502, "API returned an unsafe redirect.");
+          return;
+        }
+      }
       if (responseHeaders["set-cookie"]) {
         responseHeaders["set-cookie"] = responseHeaders["set-cookie"].map(
           cookie => cookie.replace(/;\s*Domain=[^;]+/ig, "")
