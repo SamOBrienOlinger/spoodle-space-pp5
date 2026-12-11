@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs
+      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs scripts/report-dependency-audit.test.cjs
   candidate:
     name: Node 24 / Vite 8 release verification (not a deployment)
     # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
@@ -32,10 +32,12 @@ jobs:
       - uses: ./.github/actions/install-frontend-candidate
       - name: Verify retired high-severity chains are absent
         run: node scripts/verify-vite-candidate-lock.cjs
-      - name: Run existing and new component tests
+      - name: Verify patched development tools remain compatible
+        run: node --test scripts/dev-toolchain-compatibility.test.cjs
+      - name: Run component tests and exercise coverage instrumentation
         env:
           CI: 'true'
-        run: npm test -- --watchAll=false --runInBand
+        run: npm test -- --watchAll=false --runInBand --coverage --collectCoverageFrom='src/components/**/*.js' --coverageReporters=json-summary --coverageReporters=text-summary
       - name: Build live app
         env:
           CI: 'true'
@@ -65,12 +67,12 @@ jobs:
           npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
           /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
           node scripts/verify-preview-isolation.cjs
-      - name: Capture candidate dependency audit
+      - name: Require zero candidate dependency findings
         if: always()
         run: |
           test -f candidate-resolution-complete.txt || { echo 'Candidate did not resolve/install; refusing to label old lock as remediated'; exit 1; }
           npm audit --json > candidate-audit.json || test -s candidate-audit.json
-          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json
+          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json --zero-findings
           sha256sum package.json package-lock.json > candidate-lock.sha256
       - name: Audit production-only dependency graph
         if: always()
@@ -117,11 +119,15 @@ jobs:
             legacy-audit.json
             legacy-audit-summary.json
   candidate-security-gate:
-    name: Candidate critical and high severity release gate
+    name: Candidate dependency security release gate
     runs-on: ubuntu-22.04
     needs: candidate
     if: always() && !cancelled()
     steps:
+      - name: Require complete candidate verification
+        env:
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+        run: test "$CANDIDATE_RESULT" = success
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -132,7 +138,7 @@ jobs:
         with:
           name: candidate-dependency-resolution
           path: candidate-evidence
-      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --release-gate
+      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --zero-findings
   python-dependency-audit:
     name: Audit pinned legacy and modernized Python dependencies
     runs-on: ubuntu-22.04
