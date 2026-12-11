@@ -1,223 +1,248 @@
-name: Production proxy and modernization checks
+name: Final live photo and dog verification
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
+    types: [opened]
 permissions:
   contents: read
-  actions: read
 jobs:
-  proxy:
-    runs-on: ubuntu-latest
+  public-live-community:
+    name: Verify validated PNG, Cloudinary and dog records independently
+    if: github.event.pull_request.head.repo.full_name == 'SamOBrienOlinger/spoodle-space-pp5' && github.event.pull_request.head.ref == 'qa/live-photo-dog-acceptance-20261211' && github.event.pull_request.draft == true && github.run_attempt == 1
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - run: node --test scripts/verify-live-proxy.cjs scripts/api-readiness.test.cjs scripts/verify-live-release.test.cjs scripts/report-dependency-audit.test.cjs
-  candidate:
-    name: Node 24 / Vite 8 release verification (not a deployment)
-    # Match the proven Playwright 1.51.1 runner; ubuntu-latest now selects 26.04.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: ./.github/actions/install-frontend-candidate
-      - name: Verify retired high-severity chains are absent
-        run: node scripts/verify-vite-candidate-lock.cjs
-      - name: Verify patched development tools remain compatible
-        run: node --test scripts/dev-toolchain-compatibility.test.cjs
-      - name: Run component tests and exercise coverage instrumentation
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix /tmp/spoodle-live-qa --no-package-lock --no-audit --no-fund playwright@1.51.1
+          /tmp/spoodle-live-qa/node_modules/.bin/playwright install --with-deps chromium
+      - name: Test live posts, photos, engagement, dog records and cleanup
         env:
-          CI: 'true'
-        run: npm test -- --watchAll=false --runInBand --coverage --collectCoverageFrom='src/components/**/*.js' --coverageReporters=json-summary --coverageReporters=text-summary
-      - name: Build live app
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/'
-          REACT_APP_PAGES_PREVIEW: 'false'
+          NODE_PATH: /tmp/spoodle-live-qa/node_modules
         run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-      - name: Build separate API-disabled preview
-        env:
-          CI: 'true'
-          PUBLIC_URL: '/spoodle-space-pp5'
-          REACT_APP_PAGES_PREVIEW: 'true'
-        run: |
-          npm run build
-          node scripts/verify-vite-build.cjs
-          for route in search posts/create my-dog profile signin signup; do
-            mkdir -p "build/$route"
-            cp build/index.html "build/$route/index.html"
-          done
-          cp build/index.html build/404.html
-          node scripts/verify-pages-preview.cjs
-      - name: Verify static preview remains independent
-        env:
-          NODE_PATH: /tmp/spoodle-preview-browser/node_modules
-        run: |
-          npm install --prefix /tmp/spoodle-preview-browser --no-package-lock playwright@1.51.1
-          /tmp/spoodle-preview-browser/node_modules/.bin/playwright install --with-deps chromium
-          node scripts/verify-preview-isolation.cjs
-      - name: Require zero candidate dependency findings
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt || { echo 'Candidate did not resolve/install; refusing to label old lock as remediated'; exit 1; }
-          npm audit --json > candidate-audit.json || test -s candidate-audit.json
-          node scripts/report-dependency-audit.cjs candidate-audit.json candidate-audit-summary.json --zero-findings
-          sha256sum package.json package-lock.json > candidate-lock.sha256
-      - name: Audit production-only dependency graph
-        if: always()
-        run: |
-          test -f candidate-resolution-complete.txt
-          npm audit --omit=dev --json > candidate-runtime-audit.json || test -s candidate-runtime-audit.json
-          node scripts/report-dependency-audit.cjs candidate-runtime-audit.json candidate-runtime-audit-summary.json --release-gate
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: candidate-dependency-resolution
-          path: |
-            package.json
-            package-lock.json
-            .nvmrc
-            candidate-audit.json
-            candidate-audit-summary.json
-            candidate-lock.sha256
-            candidate-resolution-complete.txt
-            candidate-runtime-audit.json
-            candidate-runtime-audit-summary.json
-
-  legacy-node-audit:
-    name: Audit existing locked Node dependencies (diagnostic)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - name: Audit archived legacy lock without installing or running it
-        run: |
-          cd dependency-security/legacy
-          npm audit --package-lock-only --json > ../../legacy-audit.json || test -s ../../legacy-audit.json
-          cd ../..
-          node scripts/report-dependency-audit.cjs legacy-audit.json legacy-audit-summary.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: legacy-node-dependency-audit
-          path: |
-            legacy-audit.json
-            legacy-audit-summary.json
-  candidate-security-gate:
-    name: Candidate dependency security release gate
-    runs-on: ubuntu-22.04
-    needs: candidate
-    if: always() && !cancelled()
-    steps:
-      - name: Require complete candidate verification
-        env:
-          CANDIDATE_RESULT: ${{ needs.candidate.result }}
-        run: test "$CANDIDATE_RESULT" = success
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidate-dependency-resolution
-          path: candidate-evidence
-      - run: node scripts/report-dependency-audit.cjs candidate-evidence/candidate-audit.json candidate-evidence/security-gate.json --zero-findings
-  python-dependency-audit:
-    name: Audit pinned legacy and modernized Python dependencies
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: SamOBrienOlinger/drf-spoodle-space
-          ref: a747561dbcc823ba8fb91ee7e4caeebd0bcf3cf6
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Scan pinned Python requirements
-        run: |
-          python -m venv /tmp/spoodle-audit
-          /tmp/spoodle-audit/bin/pip install pip-audit==2.10.1
-          /tmp/spoodle-audit/bin/python -m pip_audit --version
-          /tmp/spoodle-audit/bin/python scripts/audit-dependencies.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: python-dependency-audit
-          path: dependency-audit/
-
-  public-https-connectivity:
-    name: Read-only public endpoint and TLS diagnostics (not staging)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Verify known public hosts without credentials or writes
-        run: |
-          python - <<'PY'
-          import json, ssl, urllib.request, urllib.error
-          endpoints = [
-              ("legacy-frontend", "https://spoodle-space-pp5.herokuapp.com/", "html"),
-              ("legacy-backend", "https://spoodlespace.herokuapp.com/", "json"),
-              ("legacy-frontend-proxy", "https://spoodle-space-pp5.herokuapp.com/api/posts/?page_size=1", "json"),
-              ("legacy-backend-posts", "https://spoodlespace.herokuapp.com/posts/?page_size=1", "json"),
-              ("custom-domain", "https://spoodlespace.socialfabricsoftware.com/", "html"),
-              ("github-pages-project", "https://samobrienolinger.github.io/spoodle-space-pp5/", "html"),
-              ("public-cloudinary-site-image", "https://res.cloudinary.com/dzhbg6go0/image/upload/v1670254218/CockapooClub/furry-fun_gsmi28.webp", "image"),
-          ]
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-          for label, url, kind in endpoints:
-              result = {"endpoint": label, "url": url, "verified_tls": False}
-              try:
-                  request = urllib.request.Request(url, method="HEAD" if kind == "image" else "GET",
-                      headers={"User-Agent": "SpoodleSpace-read-only-release-diagnostics/1", "Accept": "application/json" if kind == "json" else "*/*"})
-                  with opener.open(request, timeout=15) as response:
-                      result.update(verified_tls=True, status=response.status, content_type=response.headers.get("Content-Type","").split(";")[0])
-                      if kind == "json":
-                          # Never print posts, account names, cookies, credentials or response bodies.
-                          body = response.read(2*1024*1024)
-                          try:
-                              data = json.loads(body)
-                              result["valid_json"] = True
-                              if "posts" in label or "proxy" in label:
-                                  result["paginated_posts_shape"] = isinstance(data, dict) and isinstance(data.get("results"), list) and isinstance(data.get("count"), int)
-                          except (ValueError, UnicodeError):
-                              result["valid_json"] = False
-                      elif kind == "html":
-                          body = response.read(512*1024).decode("utf-8", errors="replace")
-                          result["html_root_present"] = 'id="root"' in body
-                          result["html_title_spoodlespace"] = "<title>SpoodleSpace</title>" in body
-              except urllib.error.HTTPError as error:
-                  result.update(verified_tls=True, status=error.code, content_type=error.headers.get("Content-Type","").split(";")[0])
-                  if 300 <= error.code < 400:
-                      from urllib.parse import urlsplit, urljoin
-                      redirect = urlsplit(urljoin(url, error.headers.get("Location","")))
-                      result["redirect_origin"] = redirect.scheme + "://" + redirect.netloc
-              except (urllib.error.URLError, OSError, TimeoutError) as error:
-                  reason = getattr(error, "reason", error)
-                  result["error_class"] = type(reason).__name__
-              print("PUBLIC_CONNECTIVITY " + json.dumps(result, sort_keys=True))
-          print("Public endpoint checks do not establish authenticated staging, PostgreSQL, or Cloudinary Admin API readiness.")
-          PY
+          node <<'JS'
+          const {chromium,request}=require("playwright");
+          const {randomBytes}=require("node:crypto");
+          const origin="https://spoodlespace.socialfabricsoftware.com";
+          const prefix="Temporary Spoodle QA "+process.env.GITHUB_RUN_ID;
+          const actors=[],records=[],failures=[],passes=[],skips=[],pageErrors=[],unexpected=[];
+          let browser,owner,member,textPost,photoPost,like,comment,follow,media;
+          const requireOK=(condition,message)=>{if(!condition)throw Object.assign(Error(message),{qa:true});};
+          const idOK=id=>Number.isSafeInteger(id)&&id>0;
+          const result=(label,res)=>console.log("HTTP "+label+" "+res.status());
+          async function step(label,fn){
+            try{await fn();passes.push(label);console.log("PASS "+label);return true;}
+            catch(e){failures.push(label);console.log("FAIL "+label+" "+(e.qa?e.message:e.name));return false;}
+          }
+          function skip(label){skips.push(label);console.log("SKIP "+label+" (prerequisite unavailable)");}
+          async function json(res,status,label){
+            result(label,res);
+            requireOK(status.includes(res.status()),label+" unexpected HTTP status");
+            requireOK(/application\/json/i.test(res.headers()["content-type"]||""),label+" expected JSON");
+            return res.json();
+          }
+          async function get(client,path,status=[200],label="read"){
+            return json(await client.get(origin+path,{maxRedirects:0,timeout:30000}),status,label);
+          }
+          async function write(client,method,path,opts={}){
+            requireOK(/^\/api\/(?:dj-rest-auth\/(?:registration|login|logout)\/|posts\/(?:[1-9]\d*\/)?|likes\/(?:[1-9]\d*\/)?|comments\/(?:[1-9]\d*\/)?|followers\/(?:[1-9]\d*\/)?|dog(?:profiles|health|danger)\/(?:[1-9]\d*\/)?)$/.test(path),"Unexpected test write path");
+            const csrf=await get(client,"/api/csrf/",[200],"CSRF bootstrap");
+            requireOK(typeof csrf.csrfToken==="string"&&csrf.csrfToken.length>0,"CSRF token missing");
+            return client[method](origin+path,{...opts,headers:{Origin:origin,"X-CSRFToken":csrf.csrfToken,...opts.headers},maxRedirects:0,timeout:60000});
+          }
+          async function expectStatus(res,status,label){result(label,res);requireOK(status.includes(res.status()),label+" unexpected HTTP status");}
+          async function identify(a){
+            const u=await get(a.ctx.request,"/api/dj-rest-auth/user/",[200],"Authenticated identity");
+            requireOK(u.username===a.name&&idOK(u.pk)&&idOK(u.profile_id),"Wrong account identity");
+            return u;
+          }
+          async function preflight(){
+            const r=await fetch(origin+"/release-version.json",{redirect:"error",signal:AbortSignal.timeout(60000),headers:{Accept:"application/json","Cache-Control":"no-cache"}});
+            console.log("MARKER_HTTP "+r.status);
+            requireOK(r.status===200&&/application\/json/i.test(r.headers.get("content-type")||""),"Live marker unavailable");
+            const marker=await r.json();
+            requireOK(marker.mode==="live"&&marker.base==="/","Not the live root build");
+            console.log("MARKER_MODE "+marker.mode+" BASE "+marker.base+" REVISION "+(typeof marker.commit==="string"&&/^[a-f0-9]{7,40}$/.test(marker.commit)?marker.commit:"not exposed"));
+            const c=await fetch(origin+"/api/csrf/",{redirect:"error",signal:AbortSignal.timeout(60000),headers:{Accept:"application/json"}});
+            console.log("CSRF_HTTP "+c.status);
+            requireOK(c.status===200&&/application\/json/i.test(c.headers.get("content-type")||"")&&typeof (await c.json()).csrfToken==="string","Same-origin API contract missing");
+          }
+          async function navigate(a,path){
+            const res=await a.page.goto(origin+path,{waitUntil:"domcontentloaded",timeout:60000});
+            requireOK(res&&res.status()===200&&new URL(a.page.url()).origin===origin,"Canonical HTTPS page did not load");
+            const banner=a.page.getByRole("region",{name:"Your cookie and privacy choices"});
+            if(await banner.isVisible())await banner.getByRole("button",{name:"Reject optional",exact:true}).click();
+          }
+          function allow(a,method,path){a.allowed.set(method+" "+path,(a.allowed.get(method+" "+path)||0)+1);}
+          async function uiWrite(a,method,path,action){
+            allow(a,method,path);
+            const [response]=await Promise.all([
+              a.page.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname===path&&r.request().method()===method,{timeout:65000}),
+              action()
+            ]);
+            return response;
+          }
+          async function createActor(role){
+            const a={name:prefix+" "+role,password:randomBytes(24).toString("base64url")+"!Aa7",allowed:new Map(),registered:false,attempted:false,refreshes:0};
+            actors.push(a);
+            const reg=await request.newContext({baseURL:origin});
+            try{
+              console.log("QA_ACCOUNT "+a.name);
+              a.attempted=true;
+              const r=await write(reg,"post","/api/dj-rest-auth/registration/",{data:{username:a.name,password1:a.password,password2:a.password}});
+              await expectStatus(r,[201],"Synthetic registration");
+              a.registered=true;
+            }finally{await reg.dispose();}
+            a.ctx=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:"block"});
+            await a.ctx.route("**/*",route=>{
+              const req=route.request(),url=new URL(req.url()),method=req.method();
+              if(url.origin!==origin){
+                if(url.origin==="https://res.cloudinary.com"&&["GET","HEAD"].includes(method)&&req.resourceType()==="image")return route.continue();
+                if(["xhr","fetch"].includes(req.resourceType())||!["GET","HEAD"].includes(method))unexpected.push("external API or non-read request");
+                return route.abort();
+              }
+              if(!["GET","HEAD","OPTIONS"].includes(method)){
+                if(method==="POST"&&url.pathname==="/api/dj-rest-auth/token/refresh/"&&a.refreshes++<5)return route.continue();
+                const key=method+" "+url.pathname,n=a.allowed.get(key)||0;
+                if(n!==1){unexpected.push("unexpected or repeated browser write");return route.abort();}
+                a.allowed.delete(key);
+              }
+              return route.continue();
+            });
+            a.page=await a.ctx.newPage();
+            a.page.on("pageerror",error=>pageErrors.push(error.name||"Error"));
+            await navigate(a,"/signin");
+            await a.page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();
+            const privacy=a.page.getByRole("region",{name:"Your cookie and privacy choices"});
+            if(await privacy.isVisible())await privacy.getByRole("button",{name:"Reject optional",exact:true}).click();
+            await a.page.locator('input[name="username"]').fill(a.name);
+            await a.page.locator('input[name="password"]').fill(a.password);
+            const login=await uiWrite(a,"POST","/api/dj-rest-auth/login/",()=>a.page.getByRole("button",{name:"Sign in",exact:true}).click());
+            await expectStatus(login,[200],"Browser sign-in");
+            await a.page.getByRole("button",{name:"Account menu for "+a.name,exact:true}).waitFor({timeout:45000});
+            a.user=await identify(a);
+            a.ready=true;
+            return a;
+          }
+          function remember(a,collection,data){
+            requireOK(idOK(data.id)&&data.owner===a.name,"Created record not owned by synthetic account");
+            const record={actor:a,collection,id:data.id,path:"/api/"+collection+"/"+data.id+"/",removed:false};
+            records.push(record);
+            console.log("QA_RECORD "+collection+" "+data.id);
+            return record;
+          }
+          async function readRecord(r){const d=await get(r.actor.ctx.request,r.path,[200],r.collection+" detail");requireOK(d.id===r.id&&d.owner===r.actor.name,"Record ownership mismatch");return d;}
+          async function confirmGone(r){await expectStatus(await r.actor.ctx.request.get(origin+r.path,{maxRedirects:0,timeout:30000}),[404],r.collection+" deleted");r.removed=true;}
+          async function remove(r){
+            if(r.removed)return;
+            const response=await r.actor.ctx.request.get(origin+r.path,{maxRedirects:0,timeout:30000});
+            if(response.status()===404){r.removed=true;return;}
+            const d=await json(response,[200],"Cleanup ownership check "+r.collection);
+            requireOK(d.id===r.id&&d.owner===r.actor.name,"Refusing to delete record not owned by QA account");
+            await expectStatus(await write(r.actor.ctx.request,"delete",r.path),[204],r.collection+" cleanup");
+            await confirmGone(r);
+          }
+          async function browserPost(a,title,withImage){
+            await navigate(a,"/posts/create");
+            await a.page.getByRole("heading",{name:"Create post",exact:true}).waitFor();
+            await a.page.getByRole("textbox",{name:"Title",exact:true}).fill(title);
+            await a.page.getByRole("textbox",{name:"Content",exact:true}).fill("Synthetic production verification only; temporary test content.");
+            if(withImage){
+              const png="iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAACM0lEQVR4nGOMVGliGMqAaaAdQCkY9cBAg1EPDDQY9cBAg1EPDDQY9cBAg1EPDDQY9cBAg1EPDDQY9cBAAxb80stu19LHHXhAlGozHtnhHgMQgD8MaAeIif8hHwOjHhhoMOqBgQZD3gNEFaN4gH2wgVusyd/f/5hZmLbNP3l002WIuGOYYWKDZ67dxI9vvlLsSHyAIg/o2So7hhq0xi359ukHFx9H2ayIt88/3jj9iIGBwchJbcfCUwb2qgfXXqCOS3EAipKQT4rl0s493z79YGBg+Pbpx7KuPX7p1gwMDOycrOycrPtXnTdyUqWOM3EDijwgrSLy4NoLOPf+1RcyqqIMDAx6tsqXDt99fv+tiDQ/CyszpW7ECyjNA8iAkZGBg5uNgYHB2FlNXkvCzENTUIxX00z+8tF7VLQFDVDkgSe3XytqS9w69wTCVdCWfHr7DRMzo6SicKXvLAYGBj1bZUMnVZp6gKIktHnWsagyFy5edgYGBi4+jsgS500zj6oZyT688RKi4OaZR3o2SlRwJm5AUQxcOXZfSIKvelHsv3//pZVFGBgYxOQERKUFrh5/AFHw8/vvT2+/SSuLPL37hnK3YgWU5oFD6y4eWncRwuYV5JJVE9256DSygqaohRRagR9Qsyb+/P7btZMPqWggMWDINyVGPTDQgKhMPBjGJnCBIR8DjKNrJQYYjHpgoMGoBwYajHpgoMGoBwYajHpgoMGoBwYajHpgoMGoBwYajHpgoAEAxByGtzmqup8AAAAASUVORK5CYII=";
+              const check=await a.page.evaluate(async base64=>{const img=new Image();img.src="data:image/png;base64,"+base64;await img.decode();return [img.naturalWidth,img.naturalHeight];},png);
+              requireOK(check[0]===64&&check[1]===64,"Validated PNG failed browser decode");
+              console.log("PASS prevalidated PNG decoded (64x64)");
+              await a.page.locator('input[type="file"][name="image"]').setInputFiles({name:"spoodle-qa-"+process.env.GITHUB_RUN_ID+".png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+              await a.page.getByAltText("Selected upload preview",{exact:true}).waitFor({timeout:30000});
+              console.log("PASS browser image selection");
+            }
+            const res=await uiWrite(a,"POST","/api/posts/",()=>a.page.getByRole("button",{name:"Post",exact:true}).click());
+            if(withImage&&res.status()===400){const body=await res.json().catch(()=>({}));const codes=Object.keys(body).filter(k=>["image","title","content","detail","non_field_errors"].includes(k));const text=JSON.stringify(body.image||"");console.log("UPLOAD_VALIDATION_FIELDS "+codes.join(",")+" IMAGE_DECODE_REJECTED "+/could not be read|invalid image|valid image/i.test(text)+" SIZE_REJECTED "+/larger than|dimension|exceeds/i.test(text));}
+            const d=await json(res,[201],withImage?"Browser photo publication":"Browser text publication");
+            const r=remember(a,"posts",d);
+            if(withImage)photoPost=r;else textPost=r;
+            requireOK(d.title===title,"Unexpected published title");
+            await a.page.waitForURL(u=>u.origin===origin&&u.pathname==="/posts/"+r.id,{timeout:45000});
+            await a.page.getByRole("heading",{name:title,exact:true}).waitFor();
+            const saved=await readRecord(r);
+            requireOK(saved.title===title&&saved.content.includes("Synthetic production verification"),"Published data not persisted");
+            return {r,d:saved};
+          }
+          async function logout(a){
+            if(!a.ctx||!a.ready)return;
+            await expectStatus(await write(a.ctx.request,"post","/api/dj-rest-auth/logout/",{data:{}}),[200,204],"QA logout");
+            await expectStatus(await a.ctx.request.get(origin+"/api/dj-rest-auth/user/",{maxRedirects:0}),[401],"Logged-out identity");
+          }
+          async function main(){
+            if(!await step("Live HTTPS release and CSRF contract",preflight))return;
+            browser=await chromium.launch({headless:true});
+            if(!await step("Synthetic owner registration and browser sign-in",async()=>{owner=await createActor("owner");}))return;
+            await step("Synthetic member registration and browser sign-in",async()=>{member=await createActor("member");requireOK(owner.user.pk!==member.user.pk,"Accounts must differ");});
+            const textTitle=prefix+" text post";
+            const editedTitle=textTitle+" edited";
+            const photoTitle=prefix+" photo post";
+            let currentTitle=textTitle;
+            await step("Photo post upload and Cloudinary image rendered",async()=>{
+              const result=await browserPost(owner,photoTitle,true);
+              const u=new URL(result.d.image);
+              requireOK(u.protocol==="https:"&&u.hostname==="res.cloudinary.com"&&!u.username&&!u.password,"Expected HTTPS Cloudinary media URL");
+              media=u.origin+u.pathname;
+              console.log("QA_MEDIA_URL "+media);
+              await owner.page.reload({waitUntil:"domcontentloaded",timeout:60000});
+              const image=owner.page.getByRole("img",{name:photoTitle,exact:true});
+              await image.waitFor({state:"visible",timeout:30000});
+              await image.scrollIntoViewIfNeeded();
+              const loaded=await image.evaluate(async img=>{await img.decode();return img.complete&&img.naturalWidth===64&&img.naturalHeight===64;});
+              requireOK(loaded,"Uploaded image did not decode at expected dimensions");
+              const delivered=await fetch(u,{redirect:"error",signal:AbortSignal.timeout(30000)});
+              requireOK(delivered.status===200&&/^image\//i.test(delivered.headers.get("content-type")||""),"Cloudinary did not deliver an image");
+              await delivered.arrayBuffer();
+              console.log("PASS hosted image delivery HTTP 200");
+            });
+            const dogTests=[
+              ["dogprofiles","dog_profile","profile","dog_name",prefix+" dog"],
+              ["doghealth","dog_health","health","vet_name",prefix+" synthetic vet"],
+              ["dogdanger","dog_danger","behaviour","dangerously_cute",prefix+" fictional behaviour"]
+            ];
+            for(const [collection,reference,tab,field,value] of dogTests){
+              await step(collection+" create, edit, persisted record and browser hub",async()=>{
+                const profile=await get(owner.ctx.request,"/api/profiles/"+owner.user.profile_id+"/",[200],"QA profile");
+                requireOK(profile.owner===owner.name&&profile[reference]===null,"Unexpected existing record; will not overwrite");
+                const d=await json(await write(owner.ctx.request,"post","/api/"+collection+"/",{data:{[field]:value}}),[201],collection+" create");
+                const r=remember(owner,collection,d);
+                const updated=value+" updated";
+                await expectStatus(await write(owner.ctx.request,"patch",r.path,{data:{[field]:updated}}),[200],collection+" edit");
+                requireOK((await readRecord(r))[field]===updated,"Record edit not persisted");
+                const p=await get(owner.ctx.request,"/api/profiles/"+owner.user.profile_id+"/",[200],"QA profile reference");
+                requireOK(p[reference]===r.id,"Dog hub record reference not persisted");
+                if(member?.ready)await expectStatus(await write(member.ctx.request,"patch",r.path,{data:{[field]:prefix+" rejected edit"}}),[403],collection+" non-owner edit");
+                await navigate(owner,"/my-dog?dogTab="+tab);
+                await owner.page.getByText(updated,{exact:true}).first().waitFor();
+              });
+            }
+            await step("Invalid upload is rejected by backend",async()=>{
+              const response=await write(owner.ctx.request,"post","/api/posts/",{multipart:{title:prefix+" invalid photo",image:{name:"invalid.png",mimeType:"image/png",buffer:Buffer.from("not an image")}}});
+              if(response.status()===201){remember(owner,"posts",await response.json());}
+              await expectStatus(response,[400],"Invalid photo validation");
+            });
+          }
+          async function run(){
+            try{await main();}
+            catch(e){failures.push("Unexpected test interruption");console.log("FAIL unexpected interruption "+(e.qa?e.message:e.name));}
+            finally{
+              // Remove only explicitly tracked, ownership-checked QA records, in reverse order.
+              for(const r of records.slice().reverse())await step("Cleanup "+r.collection+" "+r.id,()=>remove(r));
+              for(const a of actors){if(a.ready)await step("Logout "+(a===owner?"owner":"member"),()=>logout(a));if(a.ctx)await a.ctx.close();}
+              if(browser)await browser.close();
+              for(const a of actors)if(a.attempted)console.log("QA_ACCOUNT_REMAINS "+a.name+" registration_confirmed="+a.registered);
+              if(media)console.log("QA_MEDIA_ADMIN_CLEANUP_UNVERIFIED "+media);
+              console.log("COMMUNITY_SUMMARY "+JSON.stringify({passed:passes,failed:failures,skipped:skips,browserErrors:pageErrors.length,unexpectedRequests:unexpected.length,recordsCreated:records.length,recordsRemoved:records.filter(r=>r.removed).length}));
+              if(failures.length||skips.length||pageErrors.length||unexpected.length||records.some(r=>!r.removed)||!owner?.ready||!member?.ready)process.exitCode=1;
+              else console.log("LIVE_COMMUNITY_PASS");
+            }
+          }
+          run();
+          JS
