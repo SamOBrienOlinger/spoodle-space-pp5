@@ -11,6 +11,73 @@ const { createServer } = require("../server");
 const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
 const close = server => new Promise(resolve => { server.close(resolve); server.closeAllConnections?.(); });
 
+test("API redirects stay on the first-party proxy and reject foreign destinations", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "spoodle-redirect-"));
+  await fs.writeFile(path.join(root, "index.html"), "<html>frontend fallback must not be returned</html>");
+  let upstreamOrigin;
+  const backend = http.createServer(async (req, res) => {
+    const url = new URL(req.url, upstreamOrigin);
+    const routes = {
+      "/posts": "/posts/?search=dog%20walk&page=2",
+      "/absolute": upstreamOrigin + "/posts/?page=2#comments",
+      "/relative/start": "../posts/?page=3",
+      "/network": "//" + new URL(upstreamOrigin).host + "/posts/",
+      "/foreign": "https://unrelated.example/posts/",
+      "/foreign-network": "//unrelated.example/posts/",
+      "/credentials": upstreamOrigin.replace("://", "://user:password@") + "/posts/",
+      "/scheme": "javascript:alert(1)",
+      "/backslash": "/\\unrelated.example/posts/",
+      "/body-redirect": "/body-final/?retained=yes",
+    };
+    if (routes[url.pathname]) {
+      res.writeHead(url.pathname === "/body-redirect" ? 307 : 301, {Location:routes[url.pathname]});
+      res.end();
+      return;
+    }
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    res.writeHead(200, {"Content-Type":"application/json"});
+    res.end(JSON.stringify({path:req.url,method:req.method,body:Buffer.concat(body).toString()}));
+  });
+  upstreamOrigin = "http://127.0.0.1:" + await listen(backend);
+  const frontend = createServer({buildDirectory:root,apiTarget:upstreamOrigin});
+  const origin = "http://127.0.0.1:" + await listen(frontend);
+  try {
+    for (const [route, destination] of [
+      ["/posts", "/api/posts/?search=dog%20walk&page=2"],
+      ["/absolute", "/api/posts/?page=2#comments"],
+      ["/relative/start", "/api/posts/?page=3"],
+      ["/network", "/api/posts/"],
+    ]) {
+      const redirect = await fetch(origin + "/api" + route, {redirect:"manual"});
+      assert.equal(redirect.status,301);
+      assert.equal(redirect.headers.get("location"),destination);
+      assert.equal(redirect.headers.get("cache-control"),"private, no-store");
+      const followed = await fetch(origin + "/api" + route);
+      assert.equal(followed.status,200);
+      assert.match(followed.headers.get("content-type"),/application\/json/);
+      assert.equal((await followed.json()).path,destination.slice(4).split("#")[0]);
+    }
+    for (const route of ["foreign","foreign-network","credentials","scheme","backslash"]) {
+      const response = await fetch(origin + "/api/" + route,{redirect:"manual"});
+      assert.equal(response.status,502,route + " must fail closed");
+      assert.equal(response.headers.get("location"),null);
+      assert.match(response.headers.get("cache-control"),/no-store/);
+      assert.match(response.headers.get("content-type"),/application\/json/);
+      assert.equal((await response.json()).detail,"API returned an unsafe redirect.");
+    }
+    const retained = await fetch(origin + "/api/body-redirect", {
+      method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:'{"synthetic":"retained"}',
+    });
+    assert.equal(retained.status,200);
+    assert.deepEqual(await retained.json(),{path:"/body-final/?retained=yes",method:"POST",body:'{"synthetic":"retained"}'});
+  } finally {
+    await close(frontend);
+    await close(backend);
+    await fs.rm(root,{recursive:true,force:true});
+  }
+});
+
 test("first-party proxy forwards API queries, request bodies and cookies, rejects unsafe origins and serves deep links", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "spoodle-proxy-"));
   await fs.writeFile(path.join(root, "index.html"), "<html>live build fixture</html>");
