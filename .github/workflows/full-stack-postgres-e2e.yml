@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SamOBrienOlinger/drf-spoodle-space
-          ref: ff43a00b6660c2ba8781b4b52d82636416f675ad
+          ref: 3ca8ffbc96e6f59925cd142e4f135d9681765dcb
           path: backend
           persist-credentials: false
       - if: matrix.stack == 'modernized'
